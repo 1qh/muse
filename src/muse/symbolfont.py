@@ -724,13 +724,15 @@ def _merge_chords(events: list[Event]) -> list[Event]:
     chords: list[Event] = []
     for ev in events:
         for other in chords:
-            if (
+            same_chord = (
                 abs(other.x - ev.x) < CHORD_MERGE_X
                 and ev.heads
                 and other.heads
                 and other.nominal == ev.nominal
                 and other.stem == ev.stem
-            ):
+            )
+            lyric_free = other.lyric is None and ev.lyric is None
+            if same_chord and lyric_free:
                 other.heads += ev.heads
                 break
         else:

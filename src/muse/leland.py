@@ -178,6 +178,8 @@ def same_chord(one: Event, other: Event, stem_at: dict[int, float]) -> bool:
         Whether the 2 heads belong to 1 chord.
 
     """
+    if one.lyric is not None or other.lyric is not None:
+        return False
     if not (one.heads and other.heads) or one.nominal != other.nominal or one.heads[0].shape != other.heads[0].shape:
         return False
     if id(one) in stem_at and id(other) in stem_at:
@@ -355,6 +357,9 @@ def split_voices(bar: Bar, events: list[Event], flags: list[Issue]) -> list[list
     for chosen in subsets(rests):
         first = sorted([*up, *chosen], key=lambda e: e.x)
         second = sorted([*down, *[r for r in rests if r not in chosen]], key=lambda e: e.x)
+        retained = {id(event) for event in [*first, *second]}
+        if any(event.lyric is not None and id(event) not in retained for event in events):
+            continue
         if first and second and timed(first, bar.length) and timed(second, bar.length):
             return [place(first), place(second)]
     flags.append(

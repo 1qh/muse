@@ -496,6 +496,8 @@ def _merge_chords(events: list[Event]) -> list[Event]:
     merged: list[Event] = []
     for ev in events:
         for other in merged:
+            if other.lyric is not None or ev.lyric is not None:
+                continue
             if abs(other.x - ev.x) < CHORD_MERGE_REACH and other.heads and ev.heads and not other.grace and not ev.grace:
                 other.heads += ev.heads
                 break

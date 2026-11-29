@@ -218,7 +218,24 @@ def staff_of(bars: list[Bar]) -> int:
 
 
 def empty_bar(bar: Bar) -> None:
+    _keep_lyrics(bar, [])
     bar.voices = [[Event(bar.left, [], bar.length, bar_rest=True, hidden=True)]]
+
+
+def _keep_lyrics(bar: Bar, voices: list[list[Event]]) -> None:
+    kept = {id(event) for voice in voices for event in voice}
+    if any(event.lyric is not None and id(event) not in kept for voice in [*bar.voices, *bar.voices2] for event in voice):
+        msg = f"bar {bar.number}: piano reduction would remove a sung syllable; keep its vocal staff"
+        raise ValueError(msg)
+
+
+def _reduced_voices(bar: Bar, held: Part | None) -> list[list[Event]]:
+    voices: list[list[Event]] = []
+    if held is not None:
+        first, second = (bar.voices2, bar.voices) if held.staff == SECOND_STAFF else (bar.voices, bar.voices2)
+        voices = first if voices_sound(first) else second if voices_sound(second) else first
+    _keep_lyrics(bar, voices)
+    return voices
 
 
 def shorten(text: Text) -> None:
@@ -324,13 +341,13 @@ def reduce(score: Score) -> list[Part]:
     keep = {n: part for part in found for n in range(part.first, part.last + 1)}
     for part in found:
         part.staff = staff_of([score.bars[n - 1] for n in range(part.first, part.last + 1)])
+    voices = {bar.number: _reduced_voices(bar, keep.get(bar.number)) for bar in score.bars}
     for bar in score.bars:
         held = keep.get(bar.number)
         if held is None:
             empty_bar(bar)
         else:
-            first, second = (bar.voices2, bar.voices) if held.staff == SECOND_STAFF else (bar.voices, bar.voices2)
-            bar.voices = first if voices_sound(first) else second if voices_sound(second) else first
+            bar.voices = voices[bar.number]
             if not bar.voices:
                 bar.voices = [[Event(bar.left, [], bar.length, bar_rest=True, hidden=True)]]
         bar.voices2 = []

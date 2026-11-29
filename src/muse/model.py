@@ -31,6 +31,17 @@ class Head:
     alter: int = 0
 
 
+@dataclasses.dataclass(frozen=True)
+class Lyric:
+    text: str
+    syllabic: str = "single"
+
+    def __post_init__(self) -> None:
+        if self.syllabic not in {"single", "begin", "middle", "end"}:
+            msg = f"unknown syllabic role: {self.syllabic!r}"
+            raise ValueError(msg)
+
+
 @dataclasses.dataclass
 class Event:
     x: float
@@ -52,6 +63,7 @@ class Event:
     onset: Fraction = Fraction(0)
     ratio: Fraction = Fraction(2, 3)
     staff: int | None = None
+    lyric: Lyric | None = None
 
     @property
     def length(self) -> Fraction:

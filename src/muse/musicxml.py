@@ -220,6 +220,9 @@ def note_xml(ev: Event, voice: int, div: int = DIV) -> str:
     dur = int(exact)
     staff = f"<staff>{ev.staff}</staff>" if _given_number(ev.staff) else ""
     if not ev.heads:
+        if ev.lyric is not None:
+            msg = "a lyric requires a notehead"
+            raise ValueError(msg)
         return _rest_xml(ev, voice, dur, staff, base)
     for i, h in enumerate(ev.heads):
         parts = _head_opening(ev, h, i, dur)
@@ -228,6 +231,10 @@ def note_xml(ev: Event, voice: int, div: int = DIV) -> str:
         nota = _head_notations(ev, h, i)
         if nota:
             parts.append("<notations>" + "".join(nota) + "</notations>")
+        if i == 0 and ev.lyric is not None:
+            parts.append(
+                f'<lyric number="1"><syllabic>{ev.lyric.syllabic}</syllabic><text>{escape(ev.lyric.text)}</text></lyric>',
+            )
         parts.append("</note>")
         out.append("".join(parts))
     return "".join(out)
