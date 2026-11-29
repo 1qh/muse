@@ -137,6 +137,13 @@ def test_plan_never_strands_a_lone_bar_when_as_many_lines_can_avoid_it() -> None
     assert 1 not in lines(layout.plan(score, [30.0] * 7, ROOM), 7)
 
 
+def test_plan_breaks_after_a_tied_bar_rather_than_strand_a_lone_bar() -> None:
+    ties = [False, True, True, False, True, True, False, False]
+    score = Score([noted(n, tie=ties[n - 1]) for n in range(1, 9)], [], [])
+    widths = [30.0, 20.0, 20.0, 20.0, 20.0, 20.0, 30.0, 30.0]
+    assert 1 not in lines(layout.plan(score, widths, ROOM), 8)
+
+
 def test_plan_never_breaks_after_a_tied_bar() -> None:
     score = Score([noted(1), noted(2), noted(3, tie=True), noted(4), noted(5), noted(6)], [], [])
     assert 4 not in layout.plan(score, [30.0] * 6, ROOM)

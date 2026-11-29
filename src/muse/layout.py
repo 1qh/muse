@@ -464,7 +464,7 @@ def plan(score: Score, widths: list[float], room: float, variant: str | None = N
         lone = len(line) == 1 and not lone_allowed
         breaks = (
             OVERFLOW_BREAKS * (used > cap and len(line) > 1)
-            + lone
+            + OVERFLOW_BREAKS * lone
             + (not opens_block and not chorded[line[0]])
             + (not ends_block and tied[line[-1]])
         )
