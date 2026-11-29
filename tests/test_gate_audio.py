@@ -1,5 +1,6 @@
 """Audio gates require independent evidence from the delivered score."""
 
+import json
 import pathlib
 import subprocess
 
@@ -10,15 +11,13 @@ from muse.model import Score
 from muse.song import Song
 
 
-@pytest.mark.parametrize("override", [True, False])
-@pytest.mark.parametrize("status", [0, 7])
-def test_audio_stub_checks_the_final_render_and_keeps_its_output(
+def _audio_stub_setup(
     tmp_path: pathlib.Path,
     monkeypatch: pytest.MonkeyPatch,
     *,
     override: bool,
     status: int,
-) -> None:
+) -> list[pathlib.Path]:
     src = tmp_path / "Song-C.audio"
     src.mkdir()
     recording = src / "recording.m4a"
@@ -46,13 +45,57 @@ def test_audio_stub_checks_the_final_render_and_keeps_its_output(
         monkeypatch.delenv("MUSE_AUDIOCHECK", raising=False)
     monkeypatch.setattr(gate.launch, "free_core", lambda: None)
     rendered: list[pathlib.Path] = []
+    heavy = gate.launch.heavy
+    environment = {"AUDIO_RENDER_TEST": "dedicated launch"}
+    monkeypatch.setattr(gate.launch, "mscore_command", lambda: "/tools/mscore")
+    monkeypatch.setattr(gate.launch, "mscore_environment", lambda: environment)
 
-    def render(score: pathlib.Path, outputs: list[pathlib.Path]) -> None:
-        rendered.append(score)
+    def launch(
+        argv: list[str],
+        timeout: float,
+        *,
+        check: bool = False,
+        env: dict[str, str] | None = None,
+    ) -> subprocess.CompletedProcess[str]:
+        if argv[0] != "/tools/mscore":
+            return heavy(argv, timeout, check=check, env=env)
+        assert argv[:2] == ["/tools/mscore", "-j"]
+        assert len(argv) == 3
+        assert timeout == gate.render.JOB_SECONDS
+        assert check
+        assert env == environment
+        entries = json.loads(pathlib.Path(argv[2]).read_text(encoding="utf-8"))
+        folder = tmp_path / "work" / "Song-C-audiocheck"
+        outputs = [folder / "rendered.wav", folder / "rendered.mid"]
+        assert entries == [{"in": str(final), "out": [str(output) for output in outputs]}]
+        rendered.append(pathlib.Path(entries[0]["in"]))
         for output in outputs:
-            output.write_bytes(score.read_bytes())
+            output.write_bytes(final.read_bytes())
+        return subprocess.CompletedProcess(argv, 0, "", "")
 
-    monkeypatch.setattr(gate.render.BATCHER, "render", render)
+    def pooled(_score: pathlib.Path, _outputs: list[pathlib.Path]) -> None:
+        pytest.fail("audio evidence reached the served batcher")
+
+    monkeypatch.setattr(gate.launch, "heavy", launch)
+    monkeypatch.setattr(gate.render.BATCHER, "render", pooled)
+    return rendered
+
+
+@pytest.mark.parametrize("override", [True, False])
+@pytest.mark.parametrize("status", [0, 7])
+def test_audio_stub_checks_the_final_render_and_keeps_its_output(
+    tmp_path: pathlib.Path,
+    monkeypatch: pytest.MonkeyPatch,
+    *,
+    override: bool,
+    status: int,
+) -> None:
+    rendered = _audio_stub_setup(tmp_path, monkeypatch, override=override, status=status)
+    src = tmp_path / "Song-C.audio"
+    recording = src / "recording.m4a"
+    grid = src / "grid.txt"
+    final = tmp_path / "Song-C.mscz"
+    arguments = tmp_path / "arguments.txt"
     work = tmp_path / "work"
     wrong, note = gate.audiocheck_findings(src, final, work)
     wav = work / "Song-C-audiocheck" / "rendered.wav"

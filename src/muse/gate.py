@@ -6,12 +6,14 @@ import difflib
 import functools
 import hashlib
 import itertools
+import json
 import os
 import pathlib
 import re
 import shutil
 import subprocess
 import sys
+import tempfile
 import time
 import xml.etree.ElementTree as ET
 from functools import partial
@@ -130,6 +132,32 @@ def audio_recording(src: pathlib.Path) -> pathlib.Path:
     return recordings[0]
 
 
+def render_audio(final: pathlib.Path, wav: pathlib.Path, midi: pathlib.Path) -> None:
+    """Export the audio cross-check's evidence in a dedicated MuseScore launch.
+
+    Raises:
+        RenderFailedError: MuseScore left an output missing or empty.
+
+    """
+    outputs = [wav, midi]
+    for out in outputs:
+        out.unlink(missing_ok=True)
+    with tempfile.TemporaryDirectory(prefix="audiocheck-") as folder:
+        job = pathlib.Path(folder) / "render.json"
+        job.write_text(json.dumps([{"in": str(final), "out": [str(out) for out in outputs]}]), encoding="utf-8")
+        done = launch.heavy(
+            [launch.mscore_command(), "-j", str(job)],
+            render.JOB_SECONDS,
+            check=True,
+            env=launch.mscore_environment(),
+        )
+    missing = [str(out) for out in outputs if not out.is_file() or not out.stat().st_size]
+    if missing:
+        output = "\n".join(text.strip() for text in (done.stdout, done.stderr) if text.strip())
+        msg = f"missing or empty {missing}: {output or 'MuseScore printed nothing'}"
+        raise render.RenderFailedError(msg)
+
+
 def audiocheck_findings(src: pathlib.Path, final: pathlib.Path, work: pathlib.Path) -> tuple[list[str], str]:
     command = audiocheck_command()
     if command is None:
@@ -141,7 +169,7 @@ def audiocheck_findings(src: pathlib.Path, final: pathlib.Path, work: pathlib.Pa
     folder = work / f"{final.stem}-audiocheck"
     folder.mkdir(parents=True, exist_ok=True)
     wav, midi = folder / "rendered.wav", folder / "rendered.mid"
-    render.BATCHER.render(final, [wav, midi])
+    render_audio(final, wav, midi)
     argv = [command, str(recording), str(grid), str(wav), str(midi)]
     try:
         done = launch.heavy(argv, AUDIOCHECK_SECONDS)

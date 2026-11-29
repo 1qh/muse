@@ -70,9 +70,16 @@ class Batcher:
 
         Raises:
             RenderFailedError: MuseScore wrote no output for this score.
-            ValueError: an output is the score itself, which the render would delete before reading.
+            ValueError: an output is audio or the score itself, which the render would delete before reading.
 
         """
+        for out in outputs:
+            if out.suffix.lower() in {".wav", ".mp3", ".flac", ".ogg"}:
+                msg = (
+                    f"{out}: ADR pipeline.md: Export audio (WAV, MP3, FLAC, OGG) through a 1-off MuseScore launch, "
+                    "never through the served pool."
+                )
+                raise ValueError(msg)
         if score.resolve() in {out.resolve() for out in outputs}:
             msg = f"render output {score} is its own input"
             raise ValueError(msg)
