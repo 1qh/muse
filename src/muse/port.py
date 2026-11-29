@@ -13,7 +13,7 @@ import threading
 import zipfile
 from typing import TYPE_CHECKING, NamedTuple, TypedDict
 
-from muse import buildcache, chordnames, chordseat, jumps, launch, mode, musicxml, pdfcheck, pdftext, piano
+from muse import buildcache, chordnames, chordseat, jumps, launch, mode, musicxml, pdfcheck, pdftext, pdfwrite, piano
 
 if TYPE_CHECKING:
     from muse.model import Bar, Score
@@ -87,6 +87,9 @@ def run(*args: str) -> None:
     if done.returncode:
         msg = f"mscore {args}: {done.stderr[-400:]}"
         raise RuntimeError(msg)
+    for flag, output in itertools.pairwise(args):
+        if flag in {"-o", "--export-to"} and pathlib.Path(output).suffix.lower() == ".pdf":
+            pdfwrite.repair_unicode(pathlib.Path(output))
 
 
 BOX = (

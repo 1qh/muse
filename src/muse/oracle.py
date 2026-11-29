@@ -25,7 +25,7 @@ PRIVATE_NAMES = "banned.txt"
 
 
 def tokens(text: str) -> list[str]:
-    return [str(token) for token in TOKEN.findall(unicodedata.normalize("NFC", text).replace("Ð", "Đ").lower())]
+    return [str(token) for token in TOKEN.findall(unicodedata.normalize("NFC", text).lower())]
 
 
 def source_words(path: pathlib.Path) -> collections.Counter[str]:

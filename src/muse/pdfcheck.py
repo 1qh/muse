@@ -154,13 +154,9 @@ def title_problems(path: pathlib.Path, title: str) -> list[str]:
 
     """
     problems = []
-    spellings = {title, title.replace("Đ", "Ð")}
     for number, page in enumerate(pdftext.read(path), 1):
         hits = [
-            hit
-            for spelling in spellings
-            for hit in page.search_for(spelling)
-            if hit.x1 > page.rect.width * 0.7 and hit.y1 < page.rect.height * 0.06
+            hit for hit in page.search_for(title) if hit.x1 > page.rect.width * 0.7 and hit.y1 < page.rect.height * 0.06
         ]
         if len(hits) != 1:
             problems.append(f"p{number}: title printed {len(hits)} times at the top right")

@@ -13,7 +13,7 @@ import tempfile
 import threading
 from typing import TYPE_CHECKING, NotRequired, TypedDict
 
-from muse import launch
+from muse import launch, pdfwrite
 from muse.port import TransposeOptions
 
 if TYPE_CHECKING:
@@ -138,6 +138,9 @@ class Batcher:
         results: dict[int, str | None] = {}
         for item in batch:
             missing = [str(out) for out in item["outputs"] if not out.exists()]
+            for out in item["outputs"]:
+                if out.suffix.lower() == ".pdf" and out.exists():
+                    pdfwrite.repair_unicode(out)
             results[item["ticket"]] = f"no {missing}: {note}" if missing else None
         return results
 
