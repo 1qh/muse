@@ -6,6 +6,7 @@ import dataclasses
 import itertools
 import re
 
+from muse.audio import TimedChord
 from muse.model import Bar, Event, Score, Text
 
 SUNG = re.compile(r"\s*(Verse|Pre-?\s?Chorus|Chorus|Rap|Bridge)[\w-]*\s*:", re.IGNORECASE)
@@ -160,6 +161,8 @@ def parts(score: Score) -> list[Part]:
         The kept parts in bar order.
 
     """
+    if any(isinstance(chord, TimedChord) for bar in score.bars for chord in bar.chords):
+        return _audio_parts(score)
     sung = sung_stretches(score)
     kept = sorted(b.number for b in score.bars if not any(a <= b.number < z for a, z in sung))
     first_sung = sung[0][0] if sung else len(score.bars) + 1
@@ -177,6 +180,24 @@ def parts(score: Score) -> list[Part]:
         marked = any(mark.lower() == "interlude" for mark in score.bars[part.first - 1].rehearsal)
         if marked:
             part.name = "interlude"
+    return found
+
+
+def _audio_parts(score: Score) -> list[Part]:
+    sung = {
+        bar.number
+        for bar in score.bars
+        if any(event.lyric is not None for voice in [*bar.voices, *bar.voices2] for event in voice)
+    }
+    found: list[Part] = []
+    for bar in score.bars:
+        name = "vocal" if bar.number in sung else "instrumental"
+        if sung and name == "instrumental":
+            name = "intro" if bar.number < min(sung) else "outro" if bar.number > max(sung) else "interlude"
+        if found and found[-1].name == name and not by_mark(score, bar.number):
+            found[-1].last = bar.number
+        else:
+            found.append(Part(name, bar.number, bar.number))
     return found
 
 
@@ -341,6 +362,13 @@ def reduce(score: Score) -> list[Part]:
     keep = {n: part for part in found for n in range(part.first, part.last + 1)}
     for part in found:
         part.staff = staff_of([score.bars[n - 1] for n in range(part.first, part.last + 1)])
+        if part.name == "vocal":
+            part.staff = next(
+                staff
+                for n in range(part.first, part.last + 1)
+                for staff, voices in enumerate((score.bars[n - 1].voices, score.bars[n - 1].voices2), 1)
+                if any(event.lyric is not None for voice in voices for event in voice)
+            )
     voices = {bar.number: _reduced_voices(bar, keep.get(bar.number)) for bar in score.bars}
     for bar in score.bars:
         held = keep.get(bar.number)

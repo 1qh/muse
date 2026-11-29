@@ -11,7 +11,7 @@ import re
 
 import pymupdf
 
-from muse import bravura, leland, orchestral, symbolfont
+from muse import audio, bravura, leland, orchestral, symbolfont
 from muse.model import Orchestra, Score, UnknownEncodingError
 from muse.smufl import PRIVATE_USE
 
@@ -108,17 +108,23 @@ CROSSING = 2.0
 
 
 def sources(folders: pathlib.Path) -> list[pathlib.Path]:
-    """Find every source PDF of 1 folder, or of several joined by the path separator; a song name appears once.
+    """Find PDF and audio sources in folders joined by the path separator; a song name appears once.
 
     Returns:
-        The source PDFs, sorted by name.
+        The source paths, sorted by name.
 
     Raises:
         SongRefusedError: a song name repeats across the folders.
 
     """
     found = sorted(
-        (pdf for folder in str(folders).split(os.pathsep) for pdf in pathlib.Path(folder).glob("*.pdf")),
+        (
+            source
+            for folder in str(folders).split(os.pathsep)
+            for pattern in ("*.pdf", "*.audio")
+            for source in pathlib.Path(folder).glob(pattern)
+            if pattern == "*.pdf" or source.is_dir()
+        ),
         key=lambda p: p.name,
     )
     names = [pdf.stem.rsplit("-", 1)[0] for pdf in found]
@@ -139,6 +145,8 @@ def encoding(path: pathlib.Path) -> str:
         UnknownEncodingError: no decoder knows the PDF's fonts or glyphs.
 
     """
+    if path.suffix == ".audio":
+        return "audio"
     doc = pymupdf.open(path)
     fonts = sorted({font[3] for page in doc for font in page.get_fonts()})
     if "Leland" in {name.split("+")[-1] for name in fonts}:
@@ -191,7 +199,7 @@ def is_orchestral(path: pathlib.Path) -> bool:
         Whether the source sits in the full-score folder.
 
     """
-    return path.parent.name == orchestral.FOLDER
+    return path.suffix != ".audio" and path.parent.name == orchestral.FOLDER
 
 
 def orchestra_of(path: pathlib.Path) -> Orchestra:
@@ -218,7 +226,8 @@ def decode(path: pathlib.Path) -> Score:
         msg = f"{path.name}: a full score is read by orchestra_of, never as a lead sheet"
         raise SongRefusedError(msg)
     decoders = {"bravura": bravura.decode, "leland": leland.decode, "symbolfont": symbolfont.decode}
-    score = settle_chord_bars(decoders[encoding(path)](str(path)))
+    decoder = encoding(path)
+    score = audio.decode(path) if decoder == "audio" else settle_chord_bars(decoders[decoder](str(path)))
     found = KEY.fullmatch(path.stem.rsplit("-", 1)[-1])
     score.minor = None if found is None else found[2] == "m"
     for bar in score.bars:
@@ -252,6 +261,9 @@ def title_of(path: pathlib.Path) -> str:
         SongRefusedError: page 1 carries no title text.
 
     """
+    if path.suffix == ".audio":
+        msg = f"{path.name}: audio title must be supplied in {OVERRIDES}"
+        raise SongRefusedError(msg)
     spans = []
     for block in pymupdf.open(path)[0].get_text("dict")["blocks"]:
         for line in block.get("lines", []):

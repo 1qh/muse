@@ -124,6 +124,8 @@ def homr_problems(src: pathlib.Path, orchestra: Orchestra, work: pathlib.Path) -
         The failures and a note on how far homr agrees.
 
     """
+    if src.suffix == ".audio":
+        return ["audio sources require the audio check: run muse.gate on the source folder"], ""
     command = gate.homr_command()
     if command is None:
         return ["homr not found: install it or set MUSE_HOMR"], ""
@@ -146,6 +148,41 @@ def homr_problems(src: pathlib.Path, orchestra: Orchestra, work: pathlib.Path) -
 CHECKS = ("verify", "systems", "navigate", "chord file", "pdf", "homr")
 
 
+def _guarded(
+    label: str,
+    step: collections.abc.Callable[[], list[str]],
+    failures: list[str],
+    work: pathlib.Path,
+) -> None:
+    try:
+        failures.extend(f"{label}: {problem}" for problem in step())
+    except launch.MachineUnavailableError:
+        raise
+    except (
+        ArithmeticError,
+        AssertionError,
+        AttributeError,
+        BufferError,
+        EOFError,
+        ImportError,
+        LookupError,
+        MemoryError,
+        NameError,
+        OSError,
+        ReferenceError,
+        RuntimeError,
+        StopAsyncIteration,
+        StopIteration,
+        SyntaxError,
+        TypeError,
+        ValueError,
+        Warning,
+        port.DoesNotFitError,
+    ) as error:
+        launch.require_disk(error, work)
+        failures.append(f"{label}: could not run: {str(error)[:160]}")
+
+
 def problems(src: pathlib.Path, out: pathlib.Path, work: pathlib.Path, info: Song) -> tuple[list[str], list[str]]:
     """Every check that applies to a full score, each speaking even when another crashed.
 
@@ -153,37 +190,10 @@ def problems(src: pathlib.Path, out: pathlib.Path, work: pathlib.Path, info: Son
         The failures and the notes the checks made.
 
     """
+    if src.suffix == ".audio":
+        return gate.check_song(src, out, work)
     failures: list[str] = []
     notes: list[str] = []
-
-    def guarded(label: str, step: collections.abc.Callable[[], list[str]]) -> None:
-        try:
-            failures.extend(f"{label}: {problem}" for problem in step())
-        except launch.MachineUnavailableError:
-            raise
-        except (
-            ArithmeticError,
-            AssertionError,
-            AttributeError,
-            BufferError,
-            EOFError,
-            ImportError,
-            LookupError,
-            MemoryError,
-            NameError,
-            OSError,
-            ReferenceError,
-            RuntimeError,
-            StopAsyncIteration,
-            StopIteration,
-            SyntaxError,
-            TypeError,
-            ValueError,
-            Warning,
-            port.DoesNotFitError,
-        ) as error:
-            launch.require_disk(error, work)
-            failures.append(f"{label}: could not run: {str(error)[:160]}")
 
     orchestra = orchestra_of(src)
     final = out / info.score_file
@@ -224,5 +234,5 @@ def problems(src: pathlib.Path, out: pathlib.Path, work: pathlib.Path, info: Son
         "homr": homr,
     }
     for label in CHECKS:
-        guarded(label, steps[label])
+        _guarded(label, steps[label], failures, work)
     return failures, notes

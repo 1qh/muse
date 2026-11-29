@@ -36,6 +36,19 @@ def file_digest(path: pathlib.Path) -> str:
     return hashlib.sha256(path.read_bytes()).hexdigest()
 
 
+def source_digest(source: pathlib.Path) -> str:
+    if source.suffix != ".audio" or not source.is_dir():
+        return file_digest(source)
+    whole = hashlib.sha256(b"audio\0")
+    for path in sorted(source.rglob("*")):
+        if path.is_file():
+            whole.update(path.relative_to(source).as_posix().encode("utf-8"))
+            whole.update(b"\0")
+            whole.update(file_digest(path).encode("ascii"))
+            whole.update(b"\0")
+    return whole.hexdigest()
+
+
 CODE_SUFFIXES = (".py", ".js", ".json")
 
 
@@ -125,7 +138,7 @@ def key_of(
     """
     whole = hashlib.sha256()
     for part in (
-        file_digest(source),
+        source_digest(source),
         song,
         file_digest(style),
         tool_identity(),

@@ -12,7 +12,7 @@ import sys
 
 import pytest
 
-from muse import build, gate, launch, publish, status, toolpath, verify
+from muse import build, gate, launch, publish, report, status, toolpath, verify
 
 ENTRY_NAMES = (
     "build",
@@ -23,6 +23,7 @@ ENTRY_NAMES = (
     "practice",
     "preflight",
     "publish",
+    "report",
     "status",
     "verify",
 )
@@ -89,7 +90,18 @@ def test_every_main_first_ignores_both_terminal_stops(name: str, monkeypatch: py
         ("build", ("--publish",), ("mscore", "git", "git-filter-repo", "homr", "pdftotext")),
         ("build", (build.CHILD_FLAG, "source", "stage", "work"), ("mscore",)),
         ("build", (build.CHILD_FLAG, "source", "stage", "work", "sources"), ("mscore", "homr", "pdftotext")),
+        (
+            "build",
+            (build.CHILD_FLAG, "Song-C.audio", "stage", "work", "sources"),
+            ("mscore", "pdftotext", "audiocheck"),
+        ),
+        (
+            "build",
+            ("--publish", "sources", "out", "work", "Audio-Song"),
+            ("mscore", "git", "git-filter-repo", "pdftotext", "audiocheck"),
+        ),
         ("gate", (), ("mscore", "homr", "pdftotext")),
+        ("gate", ("sources", "out", "work", "Audio-Song"), ("mscore", "pdftotext", "audiocheck")),
         ("inverse", (), ("mscore",)),
         ("navigate", (), ("mscore",)),
         ("practice", (), ("mscore",)),
@@ -121,10 +133,17 @@ def test_entry_proves_its_tools_before_work(
     def which(command: str) -> str:
         return command
 
+    def audio_sources(_folder: pathlib.Path) -> list[pathlib.Path]:
+        return [pathlib.Path("Audio-Song-C.audio"), pathlib.Path("PDF-Song-C.pdf")]
+
     monkeypatch.setattr(launch, "tool_answers", answers)
     monkeypatch.setattr(launch, "mscore_command", mscore_command)
     monkeypatch.setattr(gate, "homr_command", homr_command)
     monkeypatch.setattr(toolpath, "which", which)
+    if "audiocheck" in tools:
+        monkeypatch.setattr(build, "song_sources", audio_sources)
+        monkeypatch.setattr(gate, "sources", audio_sources)
+        monkeypatch.setenv("MUSE_AUDIOCHECK", "audiocheck")
     monkeypatch.setattr(sys, "argv", [f"muse.{name}", *arguments])
     saved = {stop: signal.getsignal(stop) for stop in launch.TERMINAL_STOPS}
     try:
@@ -132,6 +151,38 @@ def test_entry_proves_its_tools_before_work(
             importlib.import_module(f"muse.{name}").main()
         assert tools[ENTRY_LAST_TOOL] in str(caught.value)
         assert seen == list(tools)
+    finally:
+        for stop, handler in saved.items():
+            signal.signal(stop, handler)
+
+
+@pytest.mark.parametrize("source", ["Song-C.pdf", "Song-C.audio"])
+def test_report_needs_no_external_tools(
+    source: str,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """Report decodes in process after terminal setup, without probing external tools."""
+    calls: list[pathlib.Path] = []
+
+    def lines(src: pathlib.Path) -> list[str]:
+        assert all(signal.getsignal(stop) == signal.SIG_IGN for stop in launch.TERMINAL_STOPS)
+        calls.append(src)
+        return ["bars 0 flags 0"]
+
+    def answers(command: str | None) -> bool:
+        pytest.fail(f"report unexpectedly probes {command}")
+
+    monkeypatch.setattr(report, "lines", lines)
+    monkeypatch.setattr(launch, "tool_answers", answers)
+    monkeypatch.setattr(sys, "argv", ["muse.report", source])
+    saved = {stop: signal.getsignal(stop) for stop in launch.TERMINAL_STOPS}
+    try:
+        for stop in launch.TERMINAL_STOPS:
+            signal.signal(stop, signal.SIG_DFL)
+        report.main()
+        assert calls == [pathlib.Path(source)]
+        assert capsys.readouterr().out == "bars 0 flags 0\n"
     finally:
         for stop, handler in saved.items():
             signal.signal(stop, handler)

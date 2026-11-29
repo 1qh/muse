@@ -79,7 +79,8 @@ def signature(bar: Bar, semis: int) -> list[int]:
 
 
 def check(src: pathlib.Path, out: pathlib.Path, work: pathlib.Path) -> tuple[int, int, list[str]]:
-    info = song_of(src)
+    score = decode(src)
+    info = song_of(src, score)
     song, semis = info.name, 0
     final = out / info.score_file
     mscx = work / f"{song}-unrolled.mscx"
@@ -90,7 +91,6 @@ def check(src: pathlib.Path, out: pathlib.Path, work: pathlib.Path) -> tuple[int
         sorted(int(p.text or 0) for m in row for n in m.iter("Note") for p in n.findall("pitch"))
         for row in zip(*(st.findall("Measure") for st in staves), strict=False)
     ]
-    score = decode(src)
     by_number = {b.number: b for b in score.bars}
     order = expected_order(score)
     problems = []

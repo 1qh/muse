@@ -662,7 +662,7 @@ def test_a_plan_a_finished_size_beats_stops_its_size_before_any_render(monkeypat
         score = None
         variant = "original"
 
-        def __init__(self, *_: object) -> None:
+        def __init__(self, *_: object, **__: object) -> None:
             self.lines: list[int] = []
 
         @staticmethod

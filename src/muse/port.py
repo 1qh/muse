@@ -1,4 +1,4 @@
-"""Port 1 source PDF: decode, write MusicXML, create the MuseScore file, transpose, export."""
+"""Port a decoded source: write MusicXML, create the MuseScore file, transpose, export."""
 
 from __future__ import annotations
 
@@ -10,13 +10,15 @@ import pathlib
 import re
 import shutil
 import threading
+import xml.etree.ElementTree as ET
 import zipfile
 from typing import TYPE_CHECKING, NamedTuple, TypedDict
 
 from muse import buildcache, chordnames, chordseat, jumps, launch, mode, musicxml, pdfcheck, pdftext, pdfwrite, piano
+from muse.audio import TimedChord, TimedText
 
 if TYPE_CHECKING:
-    from muse.model import Bar, Score
+    from muse.model import Bar, Score, Text
     from muse.song import Song
 
 CHORD_GAP = chordseat.CHORD_GAP
@@ -494,7 +496,8 @@ def styled(
             text = text.replace("</Style>", f"<{tag}>{setting}</{tag}></Style>", 1)
     text = text.replace(
         "</Style>",
-        f"<chordStyle>custom</chordStyle><chordDescriptionFile>{chordnames.chord_file(work)}</chordDescriptionFile></Style>",
+        "<chordStyle>custom</chordStyle>"
+        f"<chordDescriptionFile>{chordnames.chord_file(work)}</chordDescriptionFile></Style>",
     )
     path = work / name
     fresh = path.with_name(f"{path.name}.{os.getpid()}.{threading.get_ident()}.tmp")
@@ -575,6 +578,43 @@ IMPORTS: dict[str, threading.Lock] = {}
 IMPORTS_LOCK = threading.Lock()
 
 
+def _timed_directions(measure: ET.Element, texts: list[Text]) -> None:
+    for text in texts:
+        if not isinstance(text, TimedText) or not musicxml.words(text):
+            continue
+        direction = ET.fromstring(musicxml.words(text))
+        kinds = [ET.tostring(node, encoding="unicode").strip() for node in direction.findall("direction-type")]
+        for held in measure.findall("direction"):
+            if [ET.tostring(node, encoding="unicode").strip() for node in held.findall("direction-type")] == kinds:
+                measure.remove(held)
+                break
+        offset = ET.Element("offset")
+        offset.text = str(int(text.onset * musicxml.DIV))
+        direction.insert(len(direction.findall("direction-type")), offset)
+        at = 1 if measure.find("attributes") is not None else 0
+        measure.insert(at, direction)
+
+
+def _timed_xml(score: Score, text: str) -> str:
+    if not any(isinstance(chord, TimedChord) for bar in score.bars for chord in bar.chords):
+        return text
+    root = ET.fromstring(text)
+    for measure, bar in zip(root.findall("./part[1]/measure"), score.bars, strict=False):
+        if not bar.chords or not all(isinstance(chord, TimedChord) for chord in bar.chords):
+            continue
+        for harmony in measure.findall("harmony"):
+            measure.remove(harmony)
+        at = 1 if measure.find("attributes") is not None else 0
+        for chord in sorted(bar.chords, key=lambda chord: chord.x):
+            if isinstance(chord, TimedChord):
+                measure.insert(at, ET.fromstring(musicxml.harmony(chord, chord.onset)))
+                at += 1
+    for part_index, part in enumerate(root.findall("part")):
+        for measure, bar in zip(part.findall("measure"), score.bars, strict=False):
+            _timed_directions(measure, bar.texts if part_index == 0 else bar.texts2)
+    return ET.tostring(root, encoding="unicode")
+
+
 def imported(score: Score, work: pathlib.Path, sheet: str, style: pathlib.Path, *, clear: bool) -> pathlib.Path:
     """1 import of a sheet with no line breaks, its signs set; every trial edits a copy of it.
 
@@ -585,7 +625,7 @@ def imported(score: Score, work: pathlib.Path, sheet: str, style: pathlib.Path, 
     flags = [(bar.new_system, bar.new_page) for bar in score.bars]
     for bar in score.bars:
         bar.new_system = bar.new_page = False
-    text = musicxml.write(score)
+    text = _timed_xml(score, musicxml.write(score))
     for bar, (line, page) in zip(score.bars, flags, strict=True):
         bar.new_system, bar.new_page = line, page
     whole = hashlib.sha256()

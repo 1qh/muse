@@ -37,6 +37,10 @@ CHILD_REQUIRED_ARGS = 3
 CHILD_ARGUMENT_OFFSET = 2
 
 
+def _source_name(src: pathlib.Path) -> str:
+    return src.stem.rsplit("-", 1)[0]
+
+
 def variant_key(src: pathlib.Path, variant: str) -> str:
     """Compute the build key of 1 sheet: its source, settings and every file of code that can shape it.
 
@@ -200,7 +204,7 @@ def song(src: pathlib.Path, out_dir: pathlib.Path, work: pathlib.Path) -> dict[s
     report: dict[str, object] = {"song": info.name}
     state = buildcache.load(info.name)
     built: list[str] = []
-    if info.orchestral:
+    if info.orchestral and src.suffix != ".audio":
         _orchestral(src, out_dir, work, (info.name, state, report, built))
         _finish(report, built, began, work, info.name)
         return report
@@ -209,8 +213,8 @@ def song(src: pathlib.Path, out_dir: pathlib.Path, work: pathlib.Path) -> dict[s
     with concurrent.futures.ThreadPoolExecutor(max_workers=len(builders)) as sheets:
         for done in [sheets.submit(builder, src, out_dir, work, sheet) for builder in builders]:
             done.result()
-    found_parts = piano.parts(decode(src))
     probe_score = decode(src)
+    found_parts = piano.parts(probe_score)
     report["parts"] = [
         (p.name, p.first, p.last, piano.staff_of([probe_score.bars[n - 1] for n in range(p.first, p.last + 1)]))
         for p in found_parts
@@ -245,7 +249,7 @@ def ordered(sources: list[pathlib.Path]) -> list[pathlib.Path]:
     path = pathlib.Path(os.environ["MUSE_PRIVATE"]) / PRIORITY
     first = path.read_text(encoding="utf-8").split() if path.exists() else []
     rank = {name: at for at, name in enumerate(first)}
-    return sorted(sources, key=lambda src: (rank.get(song_of(src).name, len(rank)), song_of(src).name))
+    return sorted(sources, key=lambda src: (rank.get(_source_name(src), len(rank)), _source_name(src)))
 
 
 def publish_song(src_dir: pathlib.Path, out_dir: pathlib.Path, work: pathlib.Path, stage: pathlib.Path, name: str) -> str:
@@ -427,7 +431,7 @@ def child(
         ToolMissingError: The child process could not start.
 
     """
-    name = song_of(src).name
+    name = _source_name(src)
     refusal = work / f"{name}-refusal.txt"
     refusal.unlink(missing_ok=True)
     try:
@@ -466,6 +470,19 @@ def child(
     ) if refusal.exists() else f"child exited {code} with no reason"
 
 
+def _child_gate(src: pathlib.Path, stage: pathlib.Path, work: pathlib.Path, gated_from: pathlib.Path) -> None:
+    """Gate the staged song and require a successful audio verdict.
+
+    Raises:
+        RuntimeError: The audio verdict is missing or reports failures.
+
+    """
+    name = _source_name(src)
+    verdicts = gate.verdicts(gated_from, stage, work, (name,))
+    if src.suffix == ".audio" and (failures := verdicts.get(name, ["no audio verdict recorded"])):
+        raise RuntimeError("; ".join(failures))
+
+
 def _child_build(src: pathlib.Path, stage: pathlib.Path, work: pathlib.Path, gated_from: pathlib.Path | None) -> None:
     """Build and gate a song, recording ordinary refusals.
 
@@ -474,21 +491,23 @@ def _child_build(src: pathlib.Path, stage: pathlib.Path, work: pathlib.Path, gat
         SystemExit: The song was refused or the machine cannot support the build.
 
     """
+    name = _source_name(src)
     try:
+        work.mkdir(parents=True, exist_ok=True)
         song(src, stage, work)
         if gated_from is not None:
-            gate.verdicts(gated_from, stage, work, (song_of(src).name,))
+            _child_gate(src, stage, work, gated_from)
     except launch.DiskUnavailableError:
         raise
     except launch.MachineUnavailableError as error:
-        (work / f"{song_of(src).name}-refusal.txt").write_text(
+        (work / f"{name}-refusal.txt").write_text(
             f"{MACHINE_FAULT_PREFIX}{error}",
             encoding="utf-8",
         )
         raise SystemExit(CHILD_REFUSED_EXIT) from error
     except (port.DoesNotFitError, RuntimeError, OSError, subprocess.SubprocessError, ValueError) as error:
         launch.require_disk(error, work)
-        (work / f"{song_of(src).name}-refusal.txt").write_text(str(error), encoding="utf-8")
+        (work / f"{name}-refusal.txt").write_text(str(error), encoding="utf-8")
         raise SystemExit(CHILD_REFUSED_EXIT) from error
 
 
@@ -508,16 +527,25 @@ def child_main(src: pathlib.Path, stage: pathlib.Path, work: pathlib.Path, gated
         raise SystemExit(CHILD_MACHINE_FAULT_EXIT) from error
 
 
-def _require_tools(*, publishing: bool) -> None:
+def _require_gate_tools(sources: list[pathlib.Path]) -> None:
+    needed: list[tuple[str, str | None]] = []
+    if any(src.suffix != ".audio" for src in sources):
+        needed.append(("homr", gate.homr_command()))
+    needed.append(("pdftotext", toolpath.which("pdftotext")))
+    if any(src.suffix == ".audio" for src in sources):
+        needed.append(("audiocheck", gate.audiocheck_command()))
+    launch.require_tools(*needed)
+
+
+def _require_tools(*, publishing: bool, sources: list[pathlib.Path] | None = None) -> None:
     launch.require_mscore()
     if not publishing:
         return
     launch.require_tools(
         ("git", toolpath.which("git")),
         ("git-filter-repo", toolpath.which("git-filter-repo")),
-        ("homr", gate.homr_command()),
-        ("pdftotext", toolpath.which("pdftotext")),
     )
+    _require_gate_tools(sources if sources is not None else [pathlib.Path("source.pdf")])
 
 
 def _say(line: str) -> None:
@@ -636,23 +664,37 @@ def _run(
         pool.shutdown(wait=True, cancel_futures=True)
 
 
+def _named_sources(folders: pathlib.Path, wanted: list[str]) -> list[pathlib.Path]:
+    """Every source in the folders, or only the songs named.
+
+    Returns:
+        The sources whose song names were asked for, all of them when none were.
+
+    """
+    return [src for src in song_sources(folders) if not wanted or _source_name(src) in wanted]
+
+
 def main() -> None:
     launch.ignore_terminal_stops()
     publishing = "--publish" in sys.argv[1:]
     child_mode = sys.argv[1:2] == [CHILD_FLAG]
-    _require_tools(publishing=publishing)
+    args = [arg for arg in sys.argv[1:] if arg != "--publish"]
+    selected = (
+        _named_sources(pathlib.Path(args[0]), args[3:])
+        if publishing and not child_mode and len(args) >= CHILD_REQUIRED_ARGS
+        else None
+    )
+    _require_tools(publishing=publishing and not child_mode, sources=selected)
     if child_mode and len(sys.argv[CHILD_ARGUMENT_OFFSET:]) > CHILD_REQUIRED_ARGS:
-        launch.require_tools(("homr", gate.homr_command()), ("pdftotext", toolpath.which("pdftotext")))
+        _require_gate_tools([pathlib.Path(sys.argv[CHILD_ARGUMENT_OFFSET])])
     faulthandler.register(signal.SIGUSR1, all_threads=True)
     if sys.argv[1:2] == [CHILD_FLAG]:
         child_main(*map(pathlib.Path, sys.argv[2:6]))
         return
     port.require_font()
     launch.require_serve()
-    args = [arg for arg in sys.argv[1:] if arg != "--publish"]
     src_dir, out_dir, work = map(pathlib.Path, args[:3])
-    wanted = args[3:]
-    sources = ordered([src for src in song_sources(src_dir) if not wanted or src.stem.split("-")[0] in wanted])
+    sources = ordered(selected if selected is not None else _named_sources(src_dir, args[3:]))
     stage = work / "stage" if publishing else out_dir
     began = time.monotonic()
     reports: list[dict[str, object]] = []

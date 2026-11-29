@@ -6,6 +6,7 @@ The plan is rendered, and only what measurement shows off is corrected.
 from __future__ import annotations
 
 import concurrent.futures
+import copy
 import functools
 import hashlib
 import json
@@ -40,8 +41,15 @@ class Candidate(TypedDict):
 
 if TYPE_CHECKING:
     from collections.abc import Callable
+    from typing import Unpack
 
     from muse.model import Score
+    from muse.song import Song
+
+
+class SourceOptions(TypedDict, total=False):
+    source: tuple[Score, Song] | None
+
 
 LINE_SHARE = 0.93
 WIDE_PAGE = 200.0
@@ -176,6 +184,7 @@ class Sheet:
     variant: str
     size: float
     distance: float = port.BASE_DISTANCE
+    source: tuple[Score, Song] | None = None
     score: Score = field(init=False)
     title: str = field(init=False)
     options: port.TransposeOptions | None = field(init=False)
@@ -185,8 +194,12 @@ class Sheet:
     shares: list[float] = field(init=False, default_factory=list)
 
     def __post_init__(self) -> None:
-        self.score = decode(self.src)
-        info = song_of(self.src, self.score)
+        if self.source is None:
+            self.score = decode(self.src)
+            info = song_of(self.src, self.score)
+        else:
+            self.score = copy.deepcopy(self.source[0])
+            info = self.source[1]
         if self.variant == port.PIANO:
             piano.reduce(self.score)
         port.lift_idle_cues(self.score)
@@ -509,7 +522,14 @@ def render(sheet: Sheet, label: str, *, seated: bool = False) -> tuple[pathlib.P
     return score_path, probe
 
 
-def candidate(src: pathlib.Path, work: pathlib.Path, variant: str, size: float) -> Candidate:
+def candidate(
+    src: pathlib.Path,
+    work: pathlib.Path,
+    variant: str,
+    size: float,
+    *,
+    source: tuple[Score, Song] | None = None,
+) -> Candidate:
     """1 size planned and rendered once: whether its lines held, how full its pages are, and its short-line share.
 
     Returns:
@@ -517,7 +537,7 @@ def candidate(src: pathlib.Path, work: pathlib.Path, variant: str, size: float) 
 
     """
     with BATCHER.worker():
-        sheet = Sheet(src, work, variant, size)
+        sheet = Sheet(src, work, variant, size) if source is None else Sheet(src, work, variant, size, source=source)
         widths, room = measure(sheet)
         sheet.set_lines(plan(sheet.score, widths, room, sheet.variant))
         _, probe = render(sheet, "plan")
@@ -854,6 +874,7 @@ def finish(
     variant: str,
     size: float,
     beaten: Callable[[int], bool] = lambda _lines: False,
+    **options: Unpack[SourceOptions],
 ) -> tuple[Score, pathlib.Path, float, float, int]:
     """1 size finished at the base line gap, then at wider gaps while text below 1 line meets the next line's chords.
 
@@ -866,11 +887,15 @@ def finish(
         DoesNotFitError: when no line gap passes.
 
     """
+    source = options.get("source")
     refusal: port.DoesNotFitError | None = None
     carried = Carried(beaten=beaten)
     for step in range(int(GAP_REACH / GAP_STEP) + 1):
         try:
-            return finish_at(src, work, variant, port.Sizing(size, port.BASE_DISTANCE + step * GAP_STEP), carried)
+            sizing = port.Sizing(size, port.BASE_DISTANCE + step * GAP_STEP)
+            if source is None:
+                return finish_at(src, work, variant, sizing, carried)
+            return finish_at(src, work, variant, sizing, carried, source=source)
         except port.DoesNotFitError as error:
             if "text on text" not in str(error):
                 raise
@@ -966,6 +991,7 @@ def finish_at(
     variant: str,
     sizing: port.Sizing,
     carried: Carried | None = None,
+    **options: Unpack[SourceOptions],
 ) -> tuple[Score, pathlib.Path, float, float, int]:
     """1 size and line gap from plan to a seated sheet that passes every final check.
 
@@ -983,7 +1009,7 @@ def finish_at(
 
     """
     size, distance = sizing
-    sheet = Sheet(src, work, variant, size, distance)
+    sheet = Sheet(src, work, variant, size, distance, source=options.get("source"))
     widths, room = measure(sheet)
     carried = carried or Carried()
     if carried.learned:
@@ -1138,14 +1164,27 @@ def lay(src: pathlib.Path, work: pathlib.Path, variant: str) -> tuple[Score, pat
         DoesNotFitError: when no size passes.
 
     """
+    source = None
+    if src.suffix == ".audio":
+        score = decode(src)
+        source = (score, song_of(src, score))
     sizes = port.sizes_between(port.SIZE_FLOORS[-1], port.SIZE_CAP)
+    trial = (
+        (lambda size: candidate(src, work, variant, size))
+        if source is None
+        else (lambda size: candidate(src, work, variant, size, source=source))
+    )
     with concurrent.futures.ThreadPoolExecutor(max_workers=len(sizes)) as pool:
-        found = list(pool.map(lambda size: candidate(src, work, variant, size), sizes))
+        found = list(pool.map(trial, sizes))
     planned = {c["size"]: c["lines"] for c in found}
     best, refusals = best_finished(
         choose(found, variant),
         planned,
-        lambda size, beaten: finish(src, work, variant, size, beaten),
+        lambda size, beaten: (
+            finish(src, work, variant, size, beaten)
+            if source is None
+            else finish(src, work, variant, size, beaten, source=source)
+        ),
     )
     if best is not None:
         return best

@@ -13,6 +13,7 @@ from fractions import Fraction
 from typing import TYPE_CHECKING
 
 from muse import chordnames, launch, scorefile, toolpath
+from muse.audio import TimedChord
 from muse.musicxml import EXACT_OVER_NOTE
 from muse.pdfcheck import title_problems
 from muse.song import decode, song_of, sources
@@ -100,9 +101,12 @@ def chord_beat_problems(src: pathlib.Path, path: pathlib.Path) -> list[str]:
         ]
         want: list[Fraction | None] = []
         for chord in sorted(bar.chords, key=lambda chord: chord.x):
+            if isinstance(chord, TimedChord):
+                want.append(chord.onset)
+                continue
             nearest = min(events, key=lambda event: abs(event.x - chord.x), default=None)
             want.append(nearest.onset if nearest is not None and abs(nearest.x - chord.x) <= EXACT_OVER_NOTE else None)
-        if len(want) == 1:
+        if len(want) == 1 and not isinstance(bar.chords[0], TimedChord):
             lone = want[0]
             want = [lone if lone is not None and lone * HALVES >= bar.length else Fraction()]
         got = [onset for onset, *_ in held.chords]
@@ -211,10 +215,10 @@ def check(src: pathlib.Path, out: pathlib.Path, work: pathlib.Path) -> list[str]
         Every problem found; empty when the song matches its source.
 
     """
-    info = song_of(src)
+    score = decode(src)
+    info = song_of(src, score)
     song, fifths = info.name, info.source_fifths
     final = out / info.score_file
-    score = decode(src)
     xml = work / f"{song}-final.musicxml"
     launch.mscore(["-o", str(xml), str(final)], 240, check=True)
     root = ET.parse(xml).getroot()

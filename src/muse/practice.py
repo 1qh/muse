@@ -6,6 +6,7 @@ usage: python -m muse.practice <sources joined with :> <work> <videos> <song>...
 from __future__ import annotations
 
 import json
+import os
 import pathlib
 import re
 import sys
@@ -13,7 +14,7 @@ import tempfile
 from typing import TYPE_CHECKING
 
 from muse import launch, port, status, toolpath
-from muse.song import song_of
+from muse.song import song_of, sources
 
 if TYPE_CHECKING:
     import subprocess
@@ -78,19 +79,18 @@ def verify_audio(
 
 
 def find_source(folders: list[pathlib.Path], name: str) -> pathlib.Path:
-    """Find a song's source PDF.
+    """Find a song's PDF or audio readings folder through common source discovery.
 
     Returns:
-        The source PDF named for the song.
+        The source named for the song.
 
     Raises:
         FileNotFoundError: no folder holds a source for the song.
 
     """
-    for folder in folders:
-        found = sorted(folder.glob(f"{name}-*.pdf"))
-        if found:
-            return found[0]
+    for source in sources(pathlib.Path(os.pathsep.join(str(folder) for folder in folders))):
+        if source.stem.rsplit("-", 1)[0] == name:
+            return source
     msg = f"{name}: no source in {[str(f) for f in folders]}"
     raise FileNotFoundError(msg)
 

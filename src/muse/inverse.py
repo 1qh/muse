@@ -32,7 +32,8 @@ def _check_chords(bar: Bar, m: ET.Element, semis: int, problems: list[str]) -> N
 
 
 def check(src: pathlib.Path, out: pathlib.Path, work: pathlib.Path) -> list[str]:
-    info = song_of(src)
+    score = decode(src)
+    info = song_of(src, score)
     song, semis, fifths = info.name, info.semis, info.fifths
     final = out / info.score_file
     moved = work / f"{song}-moved.mscz"
@@ -52,7 +53,6 @@ def check(src: pathlib.Path, out: pathlib.Path, work: pathlib.Path) -> list[str]
     xml = work / f"{song}-moved.musicxml"
     launch.mscore(["-o", str(xml), str(moved)], 240, check=True)
     root = ET.parse(xml).getroot()
-    score = decode(src)
     problems = []
     keys = {k.text for k in root.iter("fifths") if k.text is not None and k.text}
     if not same_keys(keys, expected_keys(score, fifths)):

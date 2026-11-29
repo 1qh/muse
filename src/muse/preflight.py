@@ -29,7 +29,16 @@ def _checked_problem(src: pathlib.Path) -> str:
         return ""
     score = decode(src)
     info = song_of(src, score)
-    buildcache.key_of(src, repr(info), buildcache.code_files())
+    source = src
+    files = buildcache.code_files()
+    if src.suffix == ".audio":
+        recordings = sorted(path for path in src.glob("recording.*") if path.is_file() and path.suffix != ".")
+        if not recordings:
+            return f"{src.name}: missing recording.<ext>"
+        source = recordings[0]
+        files += sorted(path for path in src.rglob("*") if path.is_file())
+        files.append(src.parent / "titles.json")
+    buildcache.key_of(source, repr(info), files)
     if not piano.parts(score):
         return "no piano part resolved"
     lost = oracle.problems(src, score, info.title)

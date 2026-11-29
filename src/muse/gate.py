@@ -9,6 +9,7 @@ import itertools
 import os
 import pathlib
 import shutil
+import subprocess
 import sys
 import time
 import xml.etree.ElementTree as ET
@@ -29,6 +30,7 @@ from muse import (
     pdfcheck,
     piano,
     port,
+    render,
     scorefile,
     toolpath,
     verify,
@@ -42,6 +44,8 @@ if TYPE_CHECKING:
 
 HOMR_SECONDS = 1500
 MIN_HOMR_AGREEMENT = 0.6
+AUDIOCHECK_SECONDS = 1500
+AUDIOCHECK_MISSING = "audiocheck not found: install it or set MUSE_AUDIOCHECK"
 
 
 def line_starts(pdf: pathlib.Path) -> list[int]:
@@ -86,6 +90,41 @@ def agreement(ours: list[str], where: list[int], theirs: list[str]) -> tuple[flo
 
 def homr_command() -> str | None:
     return os.environ.get("MUSE_HOMR") or toolpath.which("homr")
+
+
+def audiocheck_command() -> str | None:
+    return toolpath.which(os.environ.get("MUSE_AUDIOCHECK") or "audiocheck")
+
+
+def audio_recording(src: pathlib.Path) -> pathlib.Path:
+    recordings = sorted(path for path in src.glob("recording.*") if path.is_file())
+    if len(recordings) != 1:
+        msg = f"{src}: expected exactly one recording.<ext>, found {len(recordings)}"
+        raise ValueError(msg)
+    return recordings[0]
+
+
+def audiocheck_findings(src: pathlib.Path, final: pathlib.Path, work: pathlib.Path) -> tuple[list[str], str]:
+    command = audiocheck_command()
+    if command is None:
+        return [AUDIOCHECK_MISSING], ""
+    recording = audio_recording(src)
+    grid = src / "grid.txt"
+    if not grid.is_file():
+        return [f"{grid}: missing audio grid"], ""
+    folder = work / f"{final.stem}-audiocheck"
+    folder.mkdir(parents=True, exist_ok=True)
+    wav, midi = folder / "rendered.wav", folder / "rendered.mid"
+    render.BATCHER.render(final, [wav, midi])
+    argv = [command, str(recording), str(grid), str(wav), str(midi)]
+    try:
+        done = launch.heavy(argv, AUDIOCHECK_SECONDS)
+    except subprocess.TimeoutExpired as error:
+        return [f"audiocheck timed out: {error}"], ""
+    output = "\n".join(text.strip() for text in (done.stdout, done.stderr) if text.strip())
+    if done.returncode:
+        return [output or f"audiocheck exited {done.returncode} without output"], ""
+    return [], f"audiocheck passed{': ' + output if output else ''}"
 
 
 def homr_reading(src: pathlib.Path, page_no: int, work: pathlib.Path, command: str) -> pathlib.Path:
@@ -271,6 +310,13 @@ def _homr(notes: list[str], src: pathlib.Path, score: Score, work: pathlib.Path)
     return wrong
 
 
+def _audiocheck(notes: list[str], src: pathlib.Path, final: pathlib.Path, work: pathlib.Path) -> list[str]:
+    wrong, note = audiocheck_findings(src, final, work)
+    if note:
+        notes.append(note)
+    return wrong
+
+
 def check_song(src: pathlib.Path, out: pathlib.Path, work: pathlib.Path) -> tuple[list[str], list[str]]:
     failures: list[str] = []
     notes: list[str] = []
@@ -289,7 +335,10 @@ def check_song(src: pathlib.Path, out: pathlib.Path, work: pathlib.Path) -> tupl
     _even_bar_checks(guarded, src, out, work, song)
     port.transpose_options(song)
     _line_checks(guarded, out, work, song, score)
-    guarded("homr", partial(_homr, notes, src, score, work))
+    if src.suffix == ".audio":
+        guarded("audiocheck", partial(_audiocheck, notes, src, out / song.score_file, work))
+    else:
+        guarded("homr", partial(_homr, notes, src, score, work))
     return failures, notes
 
 
@@ -388,7 +437,15 @@ def gate_key(src: pathlib.Path) -> str:
         for path in sorted(private.glob("*.txt")) + sorted(private.glob("*.json"))
         if path.is_file()
     )
-    return buildcache.key_of(src, repr(song_of(src)), buildcache.code_files(), lists)
+    if src.suffix != ".audio":
+        return buildcache.key_of(src, repr(song_of(src)), buildcache.code_files(), lists)
+    command = audiocheck_command()
+    checker = f"{command}:{buildcache.file_digest(pathlib.Path(command))}" if bool(command) else AUDIOCHECK_MISSING
+    evidence = repr([
+        (str(path.relative_to(src)), buildcache.file_digest(path)) for path in sorted(src.rglob("*")) if path.is_file()
+    ])
+    extra = repr(("audio", lists, evidence, os.environ.get("MUSE_AUDIOCHECK"), checker))
+    return buildcache.key_of(audio_recording(src), repr(song_of(src)), buildcache.code_files(), extra)
 
 
 def cached_check(src: pathlib.Path, out: pathlib.Path, work: pathlib.Path) -> tuple[list[str], list[str], bool]:
@@ -490,15 +547,28 @@ def verdicts(
     return found
 
 
+SOURCES_ARGUMENT_COUNT = 4
+
+
 def main() -> None:
     launch.ignore_terminal_stops()
     launch.require_mscore()
-    launch.require_tools(("homr", homr_command()), ("pdftotext", toolpath.which("pdftotext")))
+    wanted = sys.argv[4:]
+    found = (
+        [src for src in sources(pathlib.Path(sys.argv[1])) if not wanted or src.stem.rsplit("-", 1)[0] in wanted]
+        if len(sys.argv) >= SOURCES_ARGUMENT_COUNT
+        else [pathlib.Path("source.pdf")]
+    )
+    required: list[tuple[str, str | None]] = []
+    if any(src.suffix != ".audio" for src in found):
+        required.append(("homr", homr_command()))
+    required.append(("pdftotext", toolpath.which("pdftotext")))
+    if any(src.suffix == ".audio" for src in found):
+        required.append(("audiocheck", audiocheck_command()))
+    launch.require_tools(*required)
     src_dir, out, work = map(pathlib.Path, sys.argv[1:4])
     work.mkdir(parents=True, exist_ok=True)
     total = 0
-    wanted = sys.argv[4:]
-    found = [src for src in sources(src_dir) if not wanted or src.stem.split("-")[0] in wanted]
     trouble = folder_problems(out, [song_of(src) for src in sources(src_dir)])
     for problem in trouble:
         sys.stdout.write(f"  FAIL: folders: {problem}\n")

@@ -11,6 +11,8 @@ from typing import TYPE_CHECKING
 
 import pymupdf
 
+from muse import audio
+
 if TYPE_CHECKING:
     from muse.model import Score
 
@@ -67,6 +69,8 @@ def lost_words(printed: collections.Counter[str], decoded: collections.Counter[s
 
 
 def problems(path: pathlib.Path, score: Score, title: str) -> list[str]:
+    if path.suffix == ".audio":
+        return _audio_problems(path, score)
     names = pathlib.Path(os.environ["MUSE_PRIVATE"]) / PRIVATE_NAMES
     private = {word for line in names.read_text(encoding="utf-8").splitlines() for word in tokens(line)}
     lost = lost_words(
@@ -75,3 +79,26 @@ def problems(path: pathlib.Path, score: Score, title: str) -> list[str]:
         private | set(tokens(title)) | CHORD_PIECES | CREDIT_LABELS | JUMP_WORDS | NOTE_GLYPH,
     )
     return [f"words printed in the source and not decoded: {sorted(lost)}"] if lost else []
+
+
+def _audio_problems(path: pathlib.Path, score: Score) -> list[str]:
+    words = audio.read_words(path / "words.json")
+    if (path / "fold.json").is_file():
+        rows = audio.read_chords(path / "chords.lab")
+        beats = audio.read_grid(path / "grid.txt", rows[-1][1])
+        plan = audio.read_fold(path / "fold.json", beats)
+        sources = audio.fold_sources(plan, beats, path / "fold.json")
+        words = [word for word in words if any(beats[index][0] <= word["start"] < beats[index][-1] for index in sources)]
+    expected = collections.Counter((word["lyric"], word.get("syllabic", "single")) for word in words)
+    decoded = collections.Counter(
+        (event.lyric.text, event.lyric.syllabic)
+        for bar in score.bars
+        for voice in [*bar.voices, *bar.voices2]
+        for event in voice
+        if event.lyric is not None
+    )
+    missing = expected - decoded
+    extra = decoded - expected
+    if missing or extra:
+        return [f"lyrics differ from words.json: missing {dict(missing)}, extra {dict(extra)}"]
+    return []
