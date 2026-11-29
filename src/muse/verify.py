@@ -9,22 +9,21 @@ import re
 import sys
 import xml.etree.ElementTree as ET
 import zipfile
+from dataclasses import dataclass, field
 from fractions import Fraction
-from typing import TYPE_CHECKING
 
 from muse import chordnames, launch, scorefile, toolpath
-from muse.audio import TimedChord
+from muse.audio import TimedChord, divergent_tie_boundary
+from muse.model import Bar, Score
 from muse.musicxml import EXACT_OVER_NOTE
 from muse.pdfcheck import title_problems
 from muse.song import decode, song_of, sources
-
-if TYPE_CHECKING:
-    from muse.model import Bar, Score
 
 BANNED = ["Copyright", "Contact", "Sáng tác", "Trình bày"]
 PRIVATE_BANNED = "banned.txt"
 PC = {"C": 0, "D": 2, "E": 4, "F": 5, "G": 7, "A": 9, "B": 11}
 HALVES = 2
+FINAL_WALK_STEP_LIMIT = 5000
 
 
 def midi(step: str, alter: int, octave: int) -> int:
@@ -155,6 +154,219 @@ def same_keys(found: set[str], wanted: set[int]) -> bool:
     return {int(k) % 12 for k in found} == {k % 12 for k in wanted}
 
 
+def final_route(root: ET.Element) -> Score:
+    parts = root.findall("part")
+    bars = [Bar(number, 0, 0.0, 0.0, Fraction(0)) for number, _ in enumerate(parts[0].findall("measure"), 1)]
+    for part in parts:
+        for bar, measure in zip(bars, part.findall("measure"), strict=False):
+            for sound in measure.iter("sound"):
+                bar.segno |= bool(sound.get("segno"))
+                bar.coda |= bool(sound.get("coda"))
+                bar.to_coda |= bool(sound.get("tocoda"))
+                bar.dal_segno |= bool(sound.get("dalsegno"))
+                bar.fine |= bool(sound.get("fine"))
+            for repeat in measure.iter("repeat"):
+                bar.repeat_start |= repeat.get("direction") == "forward"
+                bar.repeat_end |= repeat.get("direction") == "backward"
+            for ending in measure.iter("ending"):
+                if ending.get("type") == "start":
+                    bar.volta = ending.get("number")
+    return Score(bars, [], [])
+
+
+def tie_route_problems(root: ET.Element) -> list[str]:
+    if not root.findall("part"):
+        return ["tie route cannot be verified: no parts"]
+    score = final_route(root)
+    try:
+        order = final_played_order(root, score)
+    except (KeyError, RuntimeError, ValueError) as error:
+        return [f"tie route cannot be verified: {error}"]
+    positions: dict[int, list[int]] = {}
+    for index, number in enumerate(order):
+        positions.setdefault(number, []).append(index)
+    problems = []
+    for part_index, part in enumerate(root.findall("part"), 1):
+        problems.extend(part_tie_problems(part, part_index, score, order, positions))
+    return problems
+
+
+def part_tie_problems(
+    part: ET.Element,
+    part_index: int,
+    score: Score,
+    order: list[int],
+    positions: dict[int, list[int]],
+) -> list[str]:
+    problems = []
+    active: dict[tuple[str, str, str, str, str], int] = {}
+    for number, measure in enumerate(part.findall("measure"), 1):
+        for note in measure.findall("note"):
+            pitch = note.find("pitch")
+            if pitch is None:
+                continue
+            identity = (
+                note.findtext("staff") or "1",
+                note.findtext("voice") or "1",
+                text_of(pitch, "step"),
+                str(alter_of(pitch, "alter")),
+                text_of(pitch, "octave"),
+            )
+            ties = {tie.get("type") for tie in [*note.findall("tie"), *note.findall("./notations/tied")]}
+            if "stop" in ties:
+                start = active.pop(identity, None)
+                if start is None:
+                    problems.append(f"bar {number} part {part_index}: tie has no start")
+                elif start != number and not tie_is_adjacent(start, number, order, positions, score.bars):
+                    problems.append(f"bar {start} part {part_index}: tie to bar {number} diverges in played order")
+            if "start" in ties:
+                if identity in active:
+                    problems.append(f"bar {active[identity]} part {part_index}: tie has no end")
+                active[identity] = number
+    problems.extend(f"bar {number} part {part_index}: tie has no end" for number in active.values())
+    return problems
+
+
+@dataclass
+class FinalRoute:
+    repeats: dict[int, tuple[int, int]] = field(default_factory=dict)
+    endings: dict[int, tuple[int, set[int], int]] = field(default_factory=dict)
+    counts: dict[int, int] = field(default_factory=dict)
+    segno: int | None = None
+    coda: int | None = None
+
+
+@dataclass
+class EndingReader:
+    stack: list[int] = field(default_factory=list)
+    last_repeat_start: int = 1
+    start: int = 0
+    end: int = 0
+    owner: int = 1
+    passes: set[int] = field(default_factory=set)
+
+
+def read_final_endings(measure: ET.Element, number: int, reader: EndingReader, route: FinalRoute) -> None:
+    for ending in measure.iter("ending"):
+        if ending.get("type") == "start":
+            reader.start = number
+            reader.passes = {int(value) for value in re.findall(r"\d+", ending.get("number") or "")}
+            if reader.end + 1 != number:
+                reader.owner = reader.stack[-1] if reader.stack else reader.last_repeat_start
+            route.counts[reader.owner] = max({route.counts.get(reader.owner, 2), *reader.passes})
+        else:
+            reader.end = number
+            route.endings[reader.start] = (number, reader.passes, reader.owner)
+
+
+def read_final_repeats(measure: ET.Element, number: int, reader: EndingReader, route: FinalRoute) -> None:
+    for repeat in measure.iter("repeat"):
+        if repeat.get("direction") == "backward":
+            reader.last_repeat_start = reader.stack.pop() if reader.stack else reader.last_repeat_start
+            count = int(repeat.get("times") or 2)
+            route.repeats[number] = (reader.last_repeat_start, count)
+            route.counts[reader.last_repeat_start] = max(route.counts.get(reader.last_repeat_start, 2), count)
+
+
+def read_final_navigation(root: ET.Element, bars: list[Bar]) -> FinalRoute:
+    route = FinalRoute(
+        coda=next((bar.number for bar in bars if bar.coda), None),
+        segno=next((bar.number for bar in bars if bar.segno), None),
+    )
+    reader = EndingReader()
+    for number, measure in enumerate(root.findall("part")[0].findall("measure"), 1):
+        if bars[number - 1].repeat_start:
+            reader.stack.append(number)
+        read_final_endings(measure, number, reader, route)
+        read_final_repeats(measure, number, reader, route)
+    if reader.start not in route.endings and reader.start:
+        route.endings[reader.start] = (len(bars), reader.passes, reader.owner)
+    return route
+
+
+@dataclass
+class FinalWalk:
+    passes: dict[int, int] = field(default_factory=dict)
+    jumped: bool = False
+    coda_taken: bool = False
+
+
+def final_volta_destination(number: int, route: FinalRoute, walk: FinalWalk) -> int:
+    if number in route.endings:
+        last, allowed, owner = route.endings[number]
+        current_pass = route.counts.get(owner, 2) if walk.jumped else walk.passes.get(owner, 1)
+        if current_pass not in allowed:
+            return last + 1
+    return number
+
+
+def final_repeat_destination(number: int, route: FinalRoute, walk: FinalWalk) -> int | None:
+    if number in route.repeats and not walk.jumped:
+        first, count = route.repeats[number]
+        count = route.counts.get(first, count)
+        current_pass = walk.passes.get(first, 1)
+        if current_pass < count:
+            walk.passes[first] = current_pass + 1
+            for nested in list(walk.passes):
+                if first < nested <= number:
+                    del walk.passes[nested]
+            return first
+    return None
+
+
+def final_jump_destination(bar: Bar, route: FinalRoute, walk: FinalWalk) -> int | None:
+    if walk.jumped and not walk.coda_taken and bar.to_coda and route.coda is not None:
+        walk.coda_taken = True
+        return route.coda
+    if bar.dal_segno and not walk.jumped and route.segno is not None:
+        walk.jumped = True
+        return route.segno
+    return None
+
+
+def final_played_order(root: ET.Element, score: Score) -> list[int]:
+    bars = score.bars
+    route = read_final_navigation(root, bars)
+    walk = FinalWalk()
+    order = []
+    number = 1
+    for _ in range(FINAL_WALK_STEP_LIMIT):
+        if number > len(bars):
+            return order
+        bar = bars[number - 1]
+        destination = final_volta_destination(number, route, walk)
+        if destination != number:
+            number = destination
+            continue
+        order.append(number)
+        if walk.jumped and bar.fine:
+            return order
+        destination = final_repeat_destination(number, route, walk)
+        if destination is None:
+            destination = final_jump_destination(bar, route, walk)
+        number = number + 1 if destination is None else destination
+    msg = "no end to the played order"
+    raise RuntimeError(msg)
+
+
+def tie_is_adjacent(
+    start: int,
+    end: int,
+    order: list[int],
+    positions: dict[int, list[int]],
+    bars: list[Bar],
+) -> bool:
+    left, right = bars[start - 1], bars[end - 1]
+    if divergent_tie_boundary(left, right):
+        return False
+    starts, ends = positions.get(start, []), positions.get(end, [])
+    return (
+        bool(starts and ends)
+        and all(index + 1 < len(order) and order[index + 1] == end for index in starts)
+        and all(index > 0 and order[index - 1] == start for index in ends)
+    )
+
+
 def _shape_problems(score: Score, root: ET.Element, final: pathlib.Path, fifths: int) -> list[str]:
     problems = []
     counts = [len(p.findall("measure")) for p in root.findall("part")]
@@ -224,6 +436,7 @@ def check(src: pathlib.Path, out: pathlib.Path, work: pathlib.Path) -> list[str]
     root = ET.parse(xml).getroot()
     parts = root.findall("part")
     problems = _shape_problems(score, root, final, fifths)
+    problems.extend(tie_route_problems(root))
     notes, chords = _content_problems(score, parts, problems)
     _duration_problems(score, root, parts, problems)
     if stored_chord_names(final) != sorted(chordnames.stored(c.kind) for bar in score.bars for c in bar.chords if c.kind):

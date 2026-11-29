@@ -188,6 +188,7 @@ def test_cli_requires_each_selected_kinds_independent_check(
     monkeypatch.setattr(gate.launch, "require_tools", lambda *tools: requirements.extend(tools))
     monkeypatch.setattr(gate, "homr_command", lambda: "/tools/homr")
     monkeypatch.setattr(gate.toolpath, "which", lambda name: f"/tools/{name}")
+    monkeypatch.delenv("MUSE_AUDIOCHECK", raising=False)
     monkeypatch.setattr(gate, "sources", lambda _: selected)
     monkeypatch.setattr(gate, "song_of", lambda _: Song("Song", "C", 0, "C", 0, "", 0, "Song"))
     monkeypatch.setattr(gate, "folder_problems", lambda *_: [])

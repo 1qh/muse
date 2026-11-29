@@ -1078,6 +1078,33 @@ def cut_fold_ties(bar: Bar, index: int, sources: list[int]) -> None:
                 head.tie_start = False
 
 
+def divergent_tie_boundary(left: Bar, right: Bar) -> bool:
+    return any((left.to_coda, left.dal_segno, left.repeat_end, right.segno, right.coda, right.repeat_start))
+
+
+def cut_outgoing_ties(bar: Bar) -> None:
+    for voice in [*bar.voices, *bar.voices2]:
+        for event in voice:
+            if event.onset + event.length == bar.length:
+                for head in event.heads:
+                    head.tie_start = False
+
+
+def cut_incoming_ties(bar: Bar) -> None:
+    for voice in [*bar.voices, *bar.voices2]:
+        for event in voice:
+            if event.onset == 0:
+                for head in event.heads:
+                    head.tie_stop = False
+
+
+def cut_divergent_ties(bars: list[Bar]) -> None:
+    for left, right in itertools.pairwise(bars):
+        if divergent_tie_boundary(left, right):
+            cut_outgoing_ties(left)
+            cut_incoming_ties(right)
+
+
 def folded_bars(
     score: Score,
     sources: list[int],
@@ -1185,6 +1212,7 @@ def fold_score(
 
     fold_repeats(plan, sign, path)
     fold_jumps(plan, sections, sign, path)
+    cut_divergent_ties(written_bars)
     score.bars = written_bars
     score.minor = track[sources[0]][1]
     return sources, plan["playback_bar_map"]
@@ -1347,6 +1375,7 @@ def decode(folder: Path | str) -> Score:
         sources, mapping = fold_score(score, folder / "fold.json", beats, rows, track)
     if reduced:
         add_lines(score, reduced, sources, offsets, keys)
+    cut_divergent_ties(score.bars)
     if (folder / "cues.json").is_file():
         add_cues(score, folder / "cues.json", beats, mapping)
     validate(score)
