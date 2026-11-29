@@ -56,7 +56,9 @@ KEY_CHANGE_BARS = 8
 KEY_CHANGE_MARGIN = 0.1
 REPEAT_PASSES = 2
 MIN_COLLISION_SECONDS = 0.120
-TREBLE_MIDDLE_MIDI = 71
+MIDDLE_C_MIDI = 60
+VOICE_PHRASE_GAP_SECONDS = 0.6
+VOICE_GROUP_GAP_SEMITONES = 7
 VOICE_OCTAVE_SHIFT = 12
 WORD_ONSET_SECONDS = 0.080
 OCTAVE_NEIGHBOURS = 2
@@ -608,6 +610,25 @@ def melody_pitch(pitch: int, fifths: int, rows: Rows, onset: float, duration: Fr
     return pitch
 
 
+def voice_pitches(notes: list[ReadingNote]) -> list[int]:
+    phrases: list[list[ReadingNote]] = []
+    for note in notes:
+        if not phrases or note.start - phrases[-1][-1].end > VOICE_PHRASE_GAP_SECONDS:
+            phrases.append([])
+        phrases[-1].append(note)
+    centres = [median(note.pitch for note in phrase) for phrase in phrases]
+    ordered = sorted(centres)
+    gap, boundary = max(((right - left, left) for left, right in itertools.pairwise(ordered)), default=(0, 0))
+    duet = gap > VOICE_GROUP_GAP_SEMITONES
+    low_solo = bool(notes) and median(note.pitch for note in notes) < MIDDLE_C_MIDI
+    pitches = []
+    for phrase, centre in zip(phrases, centres, strict=True):
+        raise_phrase = centre <= boundary if duet else low_solo
+        shift = VOICE_OCTAVE_SHIFT if raise_phrase else 0
+        pitches.extend(pitch + shift for pitch in correct_octaves(phrase))
+    return pitches
+
+
 def measure_melody(
     notes: list[ReadingNote],
     beats: list[list[float]],
@@ -615,11 +636,10 @@ def measure_melody(
     rows: Rows,
     keys: list[int],
 ) -> list[MelodyNote]:
-    shift = VOICE_OCTAVE_SHIFT if median(note.pitch for note in notes) < TREBLE_MIDDLE_MIDI else 0
     measured = []
-    for note, source_pitch in zip(notes, correct_octaves(notes), strict=True):
+    for note, source_pitch in zip(notes, voice_pitches(notes), strict=True):
         start_bar, start, end = measured_span(note, beats, offsets)
-        pitch = melody_pitch(source_pitch + shift, keys[start_bar], rows, note.start, end - start)
+        pitch = melody_pitch(source_pitch, keys[start_bar], rows, note.start, end - start)
         measured.append(MelodyNote(start, end, pitch, note.end - note.start, end - start, note.start))
     return measured
 

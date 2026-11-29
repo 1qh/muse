@@ -293,9 +293,73 @@ def test_empty_melody_uses_named_line_without_vocal_shift(tmp_path: Path) -> Non
     assert score.bars[0].clefs == [(2, Fraction(0), ("F", 4, 0))]
 
 
-def test_male_voice_raised_an_octave(tmp_path: Path) -> None:
+def test_middle_c_voice_kept_at_pitch(tmp_path: Path) -> None:
     score = audio.decode(readings(tmp_path, notes=[{"end": 4, "pitch": 60, "start": 0}]))
-    assert [(head.step, head.octave) for event in score.bars[0].voices[0] for head in event.heads] == [("C", 5)]
+    assert [(head.step, head.octave) for event in score.bars[0].voices[0] for head in event.heads] == [("C", 4)]
+
+
+def phrase_notes(centres: tuple[int, ...]) -> list[audio.ReadingNote]:
+    return [
+        audio.ReadingNote(phrase * 5 + index, phrase * 5 + index + 1, centre + interval)
+        for phrase, centre in enumerate(centres)
+        for index, interval in enumerate((-2, 0, 0, 2))
+    ]
+
+
+def measured_pitches(notes: list[audio.ReadingNote]) -> list[int]:
+    end = int(notes[-1].end)
+    measured = audio.measure_melody(
+        notes,
+        [[float(beat) for beat in range(end + 1)]],
+        [Fraction(0), Fraction(end)],
+        [(0.0, float(end), "C:maj")],
+        [0],
+    )
+    return [note.pitch for note in measured]
+
+
+def test_measured_male_solo_raised_an_octave() -> None:
+    notes = phrase_notes((55, 57, 59))
+    assert measured_pitches(notes) == [note.pitch + 12 for note in notes]
+
+
+def test_measured_female_solo_kept_at_pitch() -> None:
+    notes = phrase_notes((58, 62, 64, 66, 68))
+    assert measured_pitches(notes) == [note.pitch for note in notes]
+
+
+@pytest.mark.parametrize("centres", [(49, 62, 52, 68), (64, 49, 68, 52)])
+def test_measured_duet_raises_only_low_phrases(centres: tuple[int, ...]) -> None:
+    notes = phrase_notes(centres)
+    shifts = [12 if centre < 60 else 0 for centre in centres for _ in range(4)]
+    assert measured_pitches(notes) == [note.pitch + shift for note, shift in zip(notes, shifts, strict=True)]
+
+
+def test_low_female_phrase_stays_whole_at_pitch() -> None:
+    notes = phrase_notes((64, 58, 68, 62, 66))
+    pitches = measured_pitches(notes)
+    assert pitches == [note.pitch for note in notes]
+    assert pitches[4:8] == [56, 58, 58, 60]
+
+
+def test_duet_groups_at_largest_phrase_median_gap() -> None:
+    notes = phrase_notes((58, 68, 49))
+    shifts = [12] * 4 + [0] * 4 + [12] * 4
+    assert measured_pitches(notes) == [note.pitch + shift for note, shift in zip(notes, shifts, strict=True)]
+
+
+@pytest.mark.parametrize(("high", "shift"), [(64, 0), (65, 12)])
+def test_duet_requires_more_than_seven_semitones(high: int, shift: int) -> None:
+    notes = phrase_notes((57, high))
+    expected = [note.pitch + shift for note in notes[:4]] + [note.pitch for note in notes[4:]]
+    assert measured_pitches(notes) == expected
+
+
+@pytest.mark.parametrize(("start", "shift"), [(1.0, 0), (1.01, 12)])
+def test_phrase_requires_gap_over_point_six_seconds(start: float, shift: int) -> None:
+    notes = [audio.ReadingNote(index / 10, (index + 1) / 10, 56) for index in range(4)]
+    notes.extend(audio.ReadingNote(start + index / 10, start + (index + 1) / 10, 64) for index in range(4))
+    assert audio.voice_pitches(notes) == [56 + shift] * 4 + [64] * 4
 
 
 def test_short_chromatic_pitch_corrected_but_held_pitch_kept(tmp_path: Path) -> None:
