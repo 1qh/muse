@@ -9,14 +9,14 @@ from muse import build, buildcache, gate, song, status
 
 
 @pytest.fixture
-def audio_source(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+def audio_source(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, request: pytest.FixtureRequest) -> Path:
+    request.getfixturevalue("private_env")
     source = readings(tmp_path / "Tune-C.audio")
     (source / "recording.mp3").write_bytes(b"recording")
     (source / "description.txt").write_text("A recording", encoding="utf-8")
     (source / "stems").mkdir()
     (source / "stems" / "voice.mp3").write_bytes(b"voice")
     (tmp_path / "titles.json").write_text(json.dumps({"Tune": "Supplied title"}), encoding="utf-8")
-    monkeypatch.setenv("MUSE_PRIVATE", str(tmp_path))
     monkeypatch.setenv("MUSE_BUILD_STATE", str(tmp_path / "state"))
     monkeypatch.setattr(buildcache, "tool_identity", lambda: "fixed-tool")
     return source
@@ -86,6 +86,10 @@ def published_audio(audio_source: Path, monkeypatch: pytest.MonkeyPatch) -> tupl
         raise AssertionError(message)
 
     monkeypatch.setattr(song.pymupdf, "open", refuse_pdf)
+    command = audio_source.parent / "audiocheck"
+    command.write_text(f"#!/bin/sh\nprintf '%s\\n' '{'a' * 64}'\n", encoding="utf-8")
+    command.chmod(0o700)
+    monkeypatch.setenv("MUSE_AUDIOCHECK", str(command))
     info = song.song_of(audio_source)
     assert info.title == "Supplied title"
     out = audio_source.parent / "sheets"
@@ -117,6 +121,23 @@ def test_status_discovers_current_audio_without_a_pdf(
     assert capsys.readouterr().out == (
         "Tune                   gate:current original:current\nsheets current 2, stale 0, songs never built 0\n"
     )
+
+
+@pytest.mark.parametrize("recorded", [True, False])
+def test_status_refuses_audio_without_a_checker(
+    published_audio: tuple[Path, dict[str, bytes]],
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    *,
+    recorded: bool,
+) -> None:
+    source, _ = published_audio
+    if not recorded:
+        buildcache.save(song.song_of(source).name, {})
+    monkeypatch.setattr(gate, "audiocheck_command", lambda: None)
+    with pytest.raises(SystemExit, match="MUSE_AUDIOCHECK"):
+        status.main()
+    assert not capsys.readouterr().out
 
 
 @pytest.mark.parametrize("name", ["words.json", "recording.mp3", "description.txt", "stems/voice.mp3"])

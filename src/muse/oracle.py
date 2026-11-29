@@ -3,17 +3,17 @@
 from __future__ import annotations
 
 import collections
-import os
-import pathlib
 import re
 import unicodedata
 from typing import TYPE_CHECKING
 
 import pymupdf
 
-from muse import audio
+from muse import audio, launch
 
 if TYPE_CHECKING:
+    import pathlib
+
     from muse.model import Score
 
 TOKEN = re.compile(r"[^\W\d_]+")
@@ -71,7 +71,7 @@ def lost_words(printed: collections.Counter[str], decoded: collections.Counter[s
 def problems(path: pathlib.Path, score: Score, title: str) -> list[str]:
     if path.suffix == ".audio":
         return _audio_problems(path, score)
-    names = pathlib.Path(os.environ["MUSE_PRIVATE"]) / PRIVATE_NAMES
+    names = launch.require_private() / PRIVATE_NAMES
     private = {word for line in names.read_text(encoding="utf-8").splitlines() for word in tokens(line)}
     lost = lost_words(
         source_words(path),

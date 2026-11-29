@@ -199,6 +199,7 @@ def purge(out: pathlib.Path, run: Runner = sh) -> None:
 
 def main() -> None:
     launch.ignore_terminal_stops()
+    launch.require_private()
     launch.require_mscore()
     launch.require_tools(
         ("git", toolpath.which("git")),

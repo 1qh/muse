@@ -83,6 +83,7 @@ def test_every_main_first_ignores_both_terminal_stops(name: str, monkeypatch: py
             signal.signal(stop, handler)
 
 
+@pytest.mark.usefixtures("private_env")
 @pytest.mark.parametrize(
     ("name", "arguments", "tools"),
     [

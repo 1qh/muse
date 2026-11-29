@@ -255,6 +255,7 @@ def test_a_run_naming_its_own_build_state_never_writes_the_published_records(
     assert buildcache.state_path("Song") == tmp_path / "trial" / "Song.json"
 
 
+@pytest.mark.usefixtures("private_env")
 def test_a_build_installs_the_extension_before_any_song_starts_a_server(
     monkeypatch: pytest.MonkeyPatch,
     tmp_path: pathlib.Path,

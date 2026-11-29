@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import itertools
-import os
 import pathlib
 import re
 import sys
@@ -74,7 +73,7 @@ def pdf_words_problems(pdf: pathlib.Path, title: str) -> list[str]:
     executable = toolpath.which("pdftotext")
     text = launch.checked([executable or "pdftotext", str(pdf), "-"], None).stdout.decode()
     problems = [f"banned text in {pdf.name}: {word}" for word in BANNED if word.lower() in text.lower()]
-    names = (pathlib.Path(os.environ["MUSE_PRIVATE"]) / PRIVATE_BANNED).read_text(encoding="utf-8").split("\n")
+    names = (launch.require_private() / PRIVATE_BANNED).read_text(encoding="utf-8").split("\n")
     problems.extend(f"banned text in {pdf.name}: {word}" for word in names if word.strip() and word in text)
     if re.search(r"\d{9,}", text):
         problems.append(f"long digit run in {pdf.name}")
@@ -450,6 +449,7 @@ def check(src: pathlib.Path, out: pathlib.Path, work: pathlib.Path) -> list[str]
 
 def main() -> None:
     launch.ignore_terminal_stops()
+    launch.require_private()
     launch.require_mscore()
     src_dir, out, work = map(pathlib.Path, sys.argv[1:4])
     total = 0

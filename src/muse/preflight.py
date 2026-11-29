@@ -76,6 +76,7 @@ def code_problems(check: Callable[..., subprocess.CompletedProcess[str]] = subpr
 
 def main() -> None:
     launch.ignore_terminal_stops()
+    launch.require_private()
     launch.require_tools(("python", sys.executable))
     bad = {src.stem: found for src in sources(pathlib.Path(sys.argv[1])) if (found := song_problem(src))}
     for song, reason in bad.items():

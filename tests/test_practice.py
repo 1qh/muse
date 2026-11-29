@@ -163,6 +163,7 @@ def test_missing_ffmpeg_is_named(monkeypatch: pytest.MonkeyPatch) -> None:
         practice.mean_audio(pathlib.Path("Song-G.mp4"), audio_runner(b""))
 
 
+@pytest.mark.usefixtures("private_env")
 def test_main_checks_every_export_after_the_job(
     monkeypatch: pytest.MonkeyPatch,
     tmp_path: pathlib.Path,

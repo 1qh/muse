@@ -246,7 +246,7 @@ def ordered(sources: list[pathlib.Path]) -> list[pathlib.Path]:
         The sources in build order.
 
     """
-    path = pathlib.Path(os.environ["MUSE_PRIVATE"]) / PRIORITY
+    path = launch.require_private() / PRIORITY
     first = path.read_text(encoding="utf-8").split() if path.exists() else []
     rank = {name: at for at, name in enumerate(first)}
     return sorted(sources, key=lambda src: (rank.get(_source_name(src), len(rank)), _source_name(src)))
@@ -676,6 +676,7 @@ def _named_sources(folders: pathlib.Path, wanted: list[str]) -> list[pathlib.Pat
 
 def main() -> None:
     launch.ignore_terminal_stops()
+    launch.require_private()
     publishing = "--publish" in sys.argv[1:]
     child_mode = sys.argv[1:2] == [CHILD_FLAG]
     args = [arg for arg in sys.argv[1:] if arg != "--publish"]

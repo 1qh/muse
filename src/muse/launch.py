@@ -80,6 +80,23 @@ def require_tools(*tools: tuple[str, str | None]) -> None:
             raise SystemExit(msg)
 
 
+def require_private() -> pathlib.Path:
+    """Locate the private inputs before any entry point work.
+
+    Returns:
+        The directory holding private lists and default build records.
+
+    Raises:
+        SystemExit: MUSE_PRIVATE is unset or empty.
+
+    """
+    given = os.environ.get("MUSE_PRIVATE", "")
+    if not given:
+        msg = "MUSE_PRIVATE must point at the private directory containing banned.txt, PRIORITY.txt and build-state"
+        raise SystemExit(msg)
+    return pathlib.Path(given)
+
+
 def require_mscore() -> None:
     """Prove the configured MuseScore can run before doing any work.
 

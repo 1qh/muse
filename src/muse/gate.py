@@ -8,6 +8,7 @@ import hashlib
 import itertools
 import os
 import pathlib
+import re
 import shutil
 import subprocess
 import sys
@@ -45,6 +46,7 @@ if TYPE_CHECKING:
 HOMR_SECONDS = 1500
 MIN_HOMR_AGREEMENT = 0.6
 AUDIOCHECK_SECONDS = 1500
+AUDIOCHECK_IDENTITY_SECONDS = 5
 AUDIOCHECK_MISSING = "audiocheck not found: install it or set MUSE_AUDIOCHECK"
 
 
@@ -94,6 +96,30 @@ def homr_command() -> str | None:
 
 def audiocheck_command() -> str | None:
     return toolpath.which(os.environ.get("MUSE_AUDIOCHECK") or "audiocheck")
+
+
+def audiocheck_identity() -> str:
+    """Read the judging code's digest from the resolved checker.
+
+    Returns:
+        The checker's hexadecimal identity.
+
+    Raises:
+        RuntimeError: the checker is missing or does not return a valid identity in time.
+
+    """
+    command = audiocheck_command()
+    if command is None:
+        raise RuntimeError(AUDIOCHECK_MISSING)
+    try:
+        done = launch.checked([command, "--identity"], AUDIOCHECK_IDENTITY_SECONDS)
+    except (launch.FailedRunError, subprocess.TimeoutExpired) as error:
+        msg = f"{command!r} --identity failed: {error}"
+        raise RuntimeError(msg) from error
+    if re.fullmatch(rb"[0-9a-fA-F]{64}(?:\r?\n)?", done.stdout) is None:
+        msg = f"{command!r} --identity must print exactly 64 hex characters"
+        raise RuntimeError(msg)
+    return done.stdout.decode("ascii").strip().lower()
 
 
 def audio_recording(src: pathlib.Path) -> pathlib.Path:
@@ -431,7 +457,7 @@ def gate_key(src: pathlib.Path) -> str:
         The cache key.
 
     """
-    private = pathlib.Path(os.environ["MUSE_PRIVATE"])
+    private = launch.require_private()
     lists = "".join(
         buildcache.file_digest(path)
         for path in sorted(private.glob("*.txt")) + sorted(private.glob("*.json"))
@@ -439,12 +465,11 @@ def gate_key(src: pathlib.Path) -> str:
     )
     if src.suffix != ".audio":
         return buildcache.key_of(src, repr(song_of(src)), buildcache.code_files(), lists)
-    command = audiocheck_command()
-    checker = f"{command}:{buildcache.file_digest(pathlib.Path(command))}" if bool(command) else AUDIOCHECK_MISSING
+    checker = audiocheck_identity()
     evidence = repr([
         (str(path.relative_to(src)), buildcache.file_digest(path)) for path in sorted(src.rglob("*")) if path.is_file()
     ])
-    extra = repr(("audio", lists, evidence, os.environ.get("MUSE_AUDIOCHECK"), checker))
+    extra = repr(("audio", lists, evidence, checker))
     return buildcache.key_of(audio_recording(src), repr(song_of(src)), buildcache.code_files(), extra)
 
 
@@ -552,6 +577,7 @@ SOURCES_ARGUMENT_COUNT = 4
 
 def main() -> None:
     launch.ignore_terminal_stops()
+    launch.require_private()
     launch.require_mscore()
     wanted = sys.argv[4:]
     found = (

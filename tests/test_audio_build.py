@@ -123,6 +123,7 @@ def test_tools_follow_selected_source_kinds(suffixes: tuple[str, ...], monkeypat
         assert dict(needed)["audiocheck"] == "/custom/check"
 
 
+@pytest.mark.usefixtures("private_env")
 def test_gated_child_main_checks_audio_tools_without_homr(
     source: pathlib.Path,
     tmp_path: pathlib.Path,

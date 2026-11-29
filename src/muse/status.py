@@ -51,10 +51,13 @@ def blob(out: pathlib.Path, name: str) -> bytes | None:
 
 def main() -> None:
     launch.ignore_terminal_stops()
+    launch.require_private()
     launch.require_tools(("git", toolpath.which("git")))
     src_dirs, out = pathlib.Path(sys.argv[1]), pathlib.Path(sys.argv[2])
     current = stale = missing = 0
     for src in sources(src_dirs):
+        if src.suffix == ".audio" and gate.audiocheck_command() is None:
+            raise SystemExit(gate.AUDIOCHECK_MISSING)
         info = song_of(src)
         state = buildcache.load(info.name)
         verdicts = []

@@ -160,7 +160,7 @@ def state_path(song: str) -> pathlib.Path:
 
     """
     own = os.environ.get("MUSE_BUILD_STATE", "")
-    folder = pathlib.Path(own) if own else pathlib.Path(os.environ["MUSE_PRIVATE"]) / STATE_DIR
+    folder = pathlib.Path(own) if own else launch.require_private() / STATE_DIR
     return folder / f"{song}.json"
 
 

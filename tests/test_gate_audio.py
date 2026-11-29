@@ -1,6 +1,7 @@
 """Audio gates require independent evidence from the delivered score."""
 
 import pathlib
+import subprocess
 
 import pytest
 
@@ -144,29 +145,115 @@ def test_gate_dispatches_independent_evidence_and_retains_structural_checks(
         assert notes == ["homr evidence"]
 
 
-@pytest.mark.parametrize("changed", ["recording.m4a", "grid.txt", "melody.json", "fold.json", "checker"])
-def test_audio_gate_key_changes_with_evidence_and_checker(
+@pytest.fixture
+def keyed_audio(
     tmp_path: pathlib.Path,
     monkeypatch: pytest.MonkeyPatch,
-    changed: str,
-) -> None:
+) -> tuple[pathlib.Path, pathlib.Path]:
     src = tmp_path / "Song-C.audio"
     src.mkdir()
     for name in ("recording.m4a", "grid.txt", "melody.json", "fold.json"):
         (src / name).write_text(name, encoding="utf-8")
-    command = tmp_path / "checker"
-    command.write_text("first checker", encoding="utf-8")
+    command = tmp_path / "audiocheck"
+    command.write_text(
+        '#!/bin/sh\n[ "$1" = "--identity" ] || exit 9\n'
+        'IFS= read -r identity < "$0.identity"\nprintf "%s\\n" "$identity"\n',
+        encoding="utf-8",
+    )
+    command.chmod(0o700)
+    command.with_suffix(".identity").write_text("a" * 64 + "\n", encoding="utf-8")
     monkeypatch.setenv("MUSE_PRIVATE", str(tmp_path))
-    monkeypatch.setattr(gate, "audiocheck_command", lambda: str(command))
+    monkeypatch.setenv("MUSE_AUDIOCHECK", str(command))
     monkeypatch.setattr(gate, "song_of", lambda _: Song("Song", "C", 0, "C", 0, "", 0, "Song"))
     monkeypatch.setattr(gate.buildcache, "code_files", list)
     monkeypatch.setattr(gate.buildcache, "tool_identity", lambda: "mscore")
+    return src, command
+
+
+@pytest.mark.parametrize("changed", ["recording.m4a", "grid.txt", "melody.json", "fold.json", "checker"])
+def test_audio_gate_key_changes_with_evidence_and_checker(
+    keyed_audio: tuple[pathlib.Path, pathlib.Path],
+    changed: str,
+) -> None:
+    src, command = keyed_audio
     before = gate.gate_key(src)
-    path = command if changed == "checker" else src / changed
-    path.write_text("changed evidence", encoding="utf-8")
+    path = command.with_suffix(".identity") if changed == "checker" else src / changed
+    path.write_text("b" * 64 + "\n" if changed == "checker" else "changed evidence", encoding="utf-8")
     assert gate.gate_key(src) != before
 
 
+def test_audio_gate_key_ignores_command_route_and_wrapper_bytes(
+    keyed_audio: tuple[pathlib.Path, pathlib.Path],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    src, command = keyed_audio
+    before = gate.gate_key(src)
+    monkeypatch.setenv("PATH", str(command.parent))
+    monkeypatch.delenv("MUSE_AUDIOCHECK")
+    assert gate.gate_key(src) == before
+    command.write_text(command.read_text(encoding="utf-8") + "exit 0\n", encoding="utf-8")
+    assert gate.gate_key(src) == before
+    renamed = command.with_name("other-checker")
+    command.rename(renamed)
+    command.with_suffix(".identity").rename(renamed.with_suffix(".identity"))
+    monkeypatch.setenv("MUSE_AUDIOCHECK", str(renamed))
+    assert gate.gate_key(src) == before
+
+
+@pytest.mark.parametrize(
+    ("output", "returncode"),
+    [
+        ("", 0),
+        ("a" * 63, 0),
+        ("a" * 65, 0),
+        ("g" * 64, 0),
+        ("a" * 64 + "\nextra", 0),
+        (" " + "a" * 64, 0),
+        ("a" * 64, 7),
+    ],
+)
+def test_audio_gate_key_refuses_bad_identity(
+    keyed_audio: tuple[pathlib.Path, pathlib.Path],
+    output: str,
+    returncode: int,
+) -> None:
+    src, command = keyed_audio
+    command.write_text(f"#!/bin/sh\nprintf '%s' '{output}'\nexit {returncode}\n", encoding="utf-8")
+    with pytest.raises(RuntimeError) as refused:
+        gate.gate_key(src)
+    assert str(command) in str(refused.value)
+    assert "--identity" in str(refused.value)
+
+
+def test_audio_gate_key_bounds_identity_wait(
+    keyed_audio: tuple[pathlib.Path, pathlib.Path],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    src, command = keyed_audio
+
+    def timeout(argv: list[str], seconds: float) -> subprocess.CompletedProcess[bytes]:
+        assert argv == [str(command), "--identity"]
+        assert seconds == gate.AUDIOCHECK_IDENTITY_SECONDS
+        assert 0 < seconds <= 5
+        raise subprocess.TimeoutExpired(argv, seconds)
+
+    monkeypatch.setattr(gate.launch, "checked", timeout)
+    with pytest.raises(RuntimeError) as refused:
+        gate.gate_key(src)
+    assert str(command) in str(refused.value)
+
+
+def test_audio_gate_key_refuses_missing_checker(
+    keyed_audio: tuple[pathlib.Path, pathlib.Path],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    src, _ = keyed_audio
+    monkeypatch.setattr(gate, "audiocheck_command", lambda: None)
+    with pytest.raises(RuntimeError, match="MUSE_AUDIOCHECK"):
+        gate.gate_key(src)
+
+
+@pytest.mark.usefixtures("private_env")
 @pytest.mark.parametrize(
     ("suffixes", "wanted"),
     [((".audio",), ""), ((".pdf",), ""), ((".audio", ".pdf"), ""), ((".audio", ".pdf"), "Song0")],
