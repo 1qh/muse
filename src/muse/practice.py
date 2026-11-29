@@ -7,18 +7,74 @@ from __future__ import annotations
 
 import json
 import pathlib
+import re
 import sys
 import tempfile
 from typing import TYPE_CHECKING
 
-from muse import launch, port, status
+from muse import launch, port, status, toolpath
 from muse.song import song_of
 
 if TYPE_CHECKING:
+    import subprocess
+    from collections.abc import Callable
+
     from muse.song import Song
 
 PRACTICE_SECONDS_PER_SONG = 600
 ARGC = 5
+SILENT_DB = -60.0
+AUDIO_SECONDS_PER_VIDEO = 600
+MEAN_VOLUME = re.compile(rb"mean_volume:\s*(-?\d+(?:\.\d+)?|-inf)\s+dB")
+
+
+def mean_audio(
+    video: pathlib.Path,
+    runner: Callable[[list[str], float | None], subprocess.CompletedProcess[bytes]] = launch.checked,
+) -> float | None:
+    """Measure a video's mean audio level, or return none when ffmpeg reports no level.
+
+    Returns:
+        The mean level in dB, when reported.
+
+    Raises:
+        SystemExit: ffmpeg is absent.
+
+    """
+    command = toolpath.which("ffmpeg")
+    if command is None:
+        msg = "ffmpeg is missing: install ffmpeg to check practice video audio"
+        raise SystemExit(msg)
+    done = runner(
+        [command, "-v", "info", "-i", str(video), "-af", "volumedetect", "-vn", "-f", "null", "-"],
+        AUDIO_SECONDS_PER_VIDEO,
+    )
+    found = MEAN_VOLUME.search(done.stderr)
+    return float(found[1]) if found else None
+
+
+def verify_audio(
+    videos: list[pathlib.Path],
+    app: str,
+    runner: Callable[[list[str], float | None], subprocess.CompletedProcess[bytes]] = launch.checked,
+) -> None:
+    """Print passing video paths and refuse every silent or unmeasurable export together.
+
+    Raises:
+        SystemExit: an export is silent or has no measured level.
+
+    """
+    refused: list[str] = []
+    for video in videos:
+        level = mean_audio(video, runner)
+        if level is None or level < SILENT_DB:
+            shown = "mean_volume missing" if level is None else f"{level:.1f} dB"
+            refused.append(f"{video}: {shown}")
+        else:
+            sys.stdout.write(f"{video}\n")
+    if refused:
+        msg = f"practice audio refused (MUSE_MSCORE={app}): " + "; ".join(refused)
+        raise SystemExit(msg)
 
 
 def find_source(folders: list[pathlib.Path], name: str) -> pathlib.Path:
@@ -90,17 +146,17 @@ def main() -> None:
     names = sys.argv[4:]
     videos.mkdir(parents=True, exist_ok=True)
     made = [one for name in names for one in entries(song_of(find_source(folders, name)), work, videos)]
+    app = launch.mscore_command()
     with tempfile.TemporaryDirectory(prefix="practice-") as folder:
         job = pathlib.Path(folder) / "practice.json"
         job.write_text(json.dumps(made), encoding="utf-8")
         launch.heavy(
-            [launch.mscore_command(), "--view-mode", "practice", "-j", str(job)],
+            [app, "--view-mode", "practice", "-j", str(job)],
             PRACTICE_SECONDS_PER_SONG * len(made),
             check=True,
             env=launch.mscore_environment(),
         )
-    for one in made:
-        sys.stdout.write(f"{one['out']}\n")
+    verify_audio([pathlib.Path(str(one["out"])) for one in made], app)
 
 
 if __name__ == "__main__":

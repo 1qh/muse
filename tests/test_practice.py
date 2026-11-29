@@ -2,10 +2,12 @@
 
 import pathlib
 import re
+import subprocess
+from collections.abc import Callable
 
 import pytest
 
-from muse import practice, status
+from muse import launch, practice, status, toolpath
 from muse.song import Song
 
 TONE_SIZE = 1.25
@@ -90,3 +92,115 @@ def test_a_missing_final_score_is_refused_by_its_path(
     monkeypatch.setattr(status, "chosen_size", chosen_size)
     with pytest.raises(FileNotFoundError, match=re.escape("Song-tone-1.25-final.mscz")):
         practice.entries(song("down"), tmp_path, tmp_path)
+
+
+def audio_runner(stderr: bytes) -> Callable[[list[str], float | None], subprocess.CompletedProcess[bytes]]:
+    """Supply a recorded ffmpeg answer while checking the measurement command.
+
+    Returns:
+        The injected runner.
+
+    """
+
+    def run(argv: list[str], timeout: float | None) -> subprocess.CompletedProcess[bytes]:
+        assert argv == [
+            "/tools/ffmpeg",
+            "-v",
+            "info",
+            "-i",
+            "Song-G.mp4",
+            "-af",
+            "volumedetect",
+            "-vn",
+            "-f",
+            "null",
+            "-",
+        ]
+        assert timeout == practice.AUDIO_SECONDS_PER_VIDEO
+        return subprocess.CompletedProcess(argv, 0, b"", stderr)
+
+    return run
+
+
+@pytest.mark.parametrize("stderr", [b"[volumedetect] mean_volume: -91.0 dB", b"no audio stream"])
+def test_silent_or_unmeasured_video_is_refused(
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    stderr: bytes,
+) -> None:
+    """A successful exporter cannot pass a silent video or an absent measurement."""
+    monkeypatch.setattr(toolpath, "which", lambda _name: "/tools/ffmpeg")
+    with pytest.raises(SystemExit) as refused:
+        practice.verify_audio([pathlib.Path("Song-G.mp4")], "/Apps/MuseScoreLite", audio_runner(stderr))
+    message = str(refused.value)
+    assert "Song-G.mp4" in message
+    assert "MUSE_MSCORE=/Apps/MuseScoreLite" in message
+    assert ("-91.0 dB" if b"mean_volume" in stderr else "mean_volume missing") in message
+    assert not capsys.readouterr().out
+    assert refused.value.code != 0
+
+
+@pytest.mark.parametrize("level", ["-20.7", "-60.0"])
+def test_audible_video_keeps_its_stdout_line(
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    level: str,
+) -> None:
+    """An audible export passes, including the exact silence boundary."""
+    monkeypatch.setattr(toolpath, "which", lambda _name: "/tools/ffmpeg")
+    practice.verify_audio(
+        [pathlib.Path("Song-G.mp4")],
+        "/Apps/MuseScoreLite",
+        audio_runner(f"[volumedetect] mean_volume: {level} dB".encode()),
+    )
+    assert capsys.readouterr().out == "Song-G.mp4\n"
+
+
+def test_missing_ffmpeg_is_named(monkeypatch: pytest.MonkeyPatch) -> None:
+    """An unavailable measurement tool refuses with an install action."""
+    monkeypatch.setattr(toolpath, "which", lambda _name: None)
+    with pytest.raises(SystemExit, match="ffmpeg is missing: install ffmpeg"):
+        practice.mean_audio(pathlib.Path("Song-G.mp4"), audio_runner(b""))
+
+
+def test_main_checks_every_export_after_the_job(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: pathlib.Path,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """The command checks every written video and names all silent ones with their exporting app."""
+    events: list[str] = []
+
+    def heavy(*_args: object, **_kwargs: object) -> None:
+        events.append("export")
+
+    def mean_audio(video: pathlib.Path, _runner: object) -> float:
+        events.append(video.name)
+        return -20.7 if video.name == "good.mp4" else -91.0
+
+    monkeypatch.setattr(practice.sys, "argv", ["practice", str(tmp_path), str(tmp_path), str(tmp_path), "Song"])
+    monkeypatch.setattr(launch, "ignore_terminal_stops", lambda: None)
+    monkeypatch.setattr(launch, "require_mscore", lambda: None)
+    monkeypatch.setattr(launch, "mscore_command", lambda: "/Apps/ConfiguredMuseScore")
+    monkeypatch.setattr(launch, "mscore_environment", dict)
+    monkeypatch.setattr(launch, "heavy", heavy)
+    monkeypatch.setattr(practice, "find_source", lambda *_args: tmp_path / "Song.pdf")
+    monkeypatch.setattr(practice, "song_of", lambda _path: song("down"))
+    monkeypatch.setattr(
+        practice,
+        "entries",
+        lambda *_args: [
+            {"out": "silent-one.mp4"},
+            {"out": "good.mp4"},
+            {"out": "silent-two.mp4"},
+        ],
+    )
+    monkeypatch.setattr(practice, "mean_audio", mean_audio)
+    with pytest.raises(SystemExit) as refused:
+        practice.main()
+    assert events == ["export", "silent-one.mp4", "good.mp4", "silent-two.mp4"]
+    message = str(refused.value)
+    assert "silent-one.mp4: -91.0 dB" in message
+    assert "silent-two.mp4: -91.0 dB" in message
+    assert "MUSE_MSCORE=/Apps/ConfiguredMuseScore" in message
+    assert capsys.readouterr().out == "good.mp4\n"
