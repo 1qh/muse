@@ -12,7 +12,11 @@ published=$2
 scratch=$3
 here=$(CDPATH='' cd -- "$(dirname -- "$0")" && pwd)
 repo=$(dirname -- "${here}")
-songs=$(find "${published}" -mindepth 1 -maxdepth 1 -type d ! -name '.*' -exec basename {} \; | sort)
+found=$(find "${published}" -mindepth 1 -maxdepth 1 -type d ! -name '.*' -exec basename {} \;) || exit 1
+songs=$(sort << EOF
+${found}
+EOF
+)
 [ -n "${songs}" ] || {
   echo "no song folders in ${published}" >&2
   exit 1
