@@ -45,7 +45,7 @@ from muse import (
 )
 from muse.chordseat import INK_REACH, TOLERANCE, clean_bearings, crowded, ink_left, sign_end
 from muse.layout import next_bias
-from muse.leland import Staff, text_owners
+from muse.leland import GlyphSpan, Staff, split_chords, text_owners
 from muse.model import Bar, Chord, Event, Head, Score, Text, bar_at, mark_bar
 from muse.navigate import expected_order
 from muse.pdfcheck import (
@@ -76,6 +76,19 @@ def test_parse_chord_root_kind_bass() -> None:
     c = parse_chord("Bbmaj7/D", None, 0)
     assert c is not None
     assert (c.root, c.root_alter, c.kind, c.bass, c.bass_alter) == ("B", -1, "maj7", "D", 0)
+
+
+def test_chords_printed_close_split_at_their_root_letters() -> None:
+    def span(text: str) -> GlyphSpan:
+        chars = [
+            pdftext.Char(c=c, origin=(10.0 * at, 0.0), bbox=(10.0 * at, 0.0, 10.0 * at + 9, 9.0), synthetic=False)
+            for at, c in enumerate(text)
+        ]
+        return (text, 0.0, 0.0, 0.0, "Edwin-Roman", 9.0, chars)
+
+    assert split_chords(span("A♭Aø")) == [("A♭", 0.0), ("Aø", 20.0)]
+    assert split_chords(span("Bbmaj7/D G")) == [("Bbmaj7/D", 0.0), ("G", 90.0)]
+    assert split_chords(span("C/E")) == [("C/E", 0.0)]
 
 
 def test_slash_alone_keeps_previous_chord() -> None:

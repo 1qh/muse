@@ -44,6 +44,7 @@ KNOWN = {
 SHARP_ORDER, FLAT_ORDER = "FCGDAEB", "BEADGCF"
 CREDIT_TOP, CREDIT_BOTTOM = 62.0, 770.0
 CHORD_KIND = {"M7": "maj7", "M9": "maj9", "maj": "", "Maj7": "maj7"}
+ROOT_LETTERS = frozenset("ABCDEFG")
 STAFF_REACH = 60.0
 DISPLACED = 9.5
 TUPLET_SIZE = 9.0
@@ -111,17 +112,27 @@ def glyphs_and_text(
 
 
 def split_chords(span: GlyphSpan) -> list[tuple[str, float]]:
+    """Each chord of a chord row's span with the x it starts at.
+
+    A chord ends at a space, and also where a root letter starts the next: the PDF writer drops the space between
+    2 chords printed close, and no chord kind holds a capital A to G, so 1 after anything but a slash opens a chord.
+
+    Returns:
+        Each chord's text and starting x.
+
+    """
     found: list[tuple[str, float]] = []
     word, at = "", 0.0
     for ch in span[6]:
-        if ch["c"].isspace():
+        letter = ch["c"]
+        if letter.isspace() or (word and letter in ROOT_LETTERS and not word.endswith("/")):
             if word:
                 found.append((word, at))
             word = ""
-        else:
+        if not letter.isspace():
             if not word:
                 at = ch["origin"][0]
-            word += ch["c"]
+            word += letter
     if word:
         found.append((word, at))
     return found
@@ -558,7 +569,7 @@ def _read_drawings(page: pdftext.RawPage, page_number: int) -> _Drawn:
             _quad([item for item in d["items"] if item[0] == "l"], d, page, drawn)
         elif kinds == "cc":
             drawn.ties.append((page_number, r))
-        elif kinds == "qu":
+        elif kinds in {"qu", "re"} and d.get("fill") is None:
             drawn.boxes.append(r)
     return drawn
 
@@ -831,6 +842,10 @@ def row_text(
         target = bar_at(row, span[1], 4)
         if font == "Edwin-Italic" and re.fullmatch(r"\d+", text):
             continue
+        box = next((b for b in boxes if b.x0 - 1 <= span[1] <= b.x1 and b.y0 <= span[2] <= b.y1 + 1), None)
+        if box is not None and "Bold" in font:
+            mark_bar(row, box.x0, box.x1).rehearsal.append(text)
+            continue
         if font == "Edwin-Roman" and span[2] < top:
             previous = _read_chords(span, row, previous, flags)
             continue
@@ -838,10 +853,6 @@ def row_text(
             continue
         if re.fullmatch(r"[12]\.", text):
             target.volta = text[0]
-            continue
-        box = next((b for b in boxes if b.x0 - 1 <= span[1] <= b.x1 and b.y0 <= span[2] <= b.y1 + 1), None)
-        if box is not None and "Bold" in font:
-            mark_bar(row, box.x0, box.x1).rehearsal.append(text)
             continue
         words = "".join(ch["c"] for ch in span[6]).strip()
         if _read_jump(words.lower(), target):
