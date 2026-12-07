@@ -799,13 +799,45 @@ def _read_chords(span: GlyphSpan, row: list[Bar], previous: Chord | None, flags:
     return previous
 
 
+NUMBERED_SEGNO = re.compile(r"s(\d)")
+DAL_SEGNO = re.compile(r"(?:d\.\s*s|dal segno)\s*(\d?)\.?")
+DA_CAPO = re.compile(r"d\.\s*c\.|da capo")
+
+
+def _jump_end(low: str) -> str | None:
+    if "al fine" in low:
+        return "fine"
+    if "al coda" in low:
+        return "coda"
+    return None
+
+
 def _read_jump(low: str, target: Bar) -> bool:
+    """Read a jump word or sign into the bar it ends or marks.
+
+    A sign arrives as its letter, S for a segno: S1 marks segno 1; D.S1. al Fine jumps to it and plays to Fine.
+
+    Returns:
+        Whether the text was a jump, sign or Fine.
+
+    """
     if low.startswith("to coda") or low == "coda":
         target.to_coda = low.startswith("to coda") or target.to_coda
         target.coda = low == "coda" or target.coda
         return True
-    if low.startswith(("d.s", "dal segno")):
+    if numbered := NUMBERED_SEGNO.fullmatch(low):
+        target.segno, target.segno_label = True, f"segno{numbered[1]}"
+        return True
+    if dal_segno := DAL_SEGNO.match(low):
         target.dal_segno = True
+        target.jump_to = f"segno{dal_segno[1]}" if dal_segno[1] else "segno"
+        target.jump_until = _jump_end(low)
+        return True
+    if DA_CAPO.match(low):
+        target.da_capo, target.jump_to, target.jump_until = True, "start", _jump_end(low)
+        return True
+    if low == "fine":
+        target.fine = True
         return True
     return False
 

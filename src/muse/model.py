@@ -120,9 +120,13 @@ class Bar:
     volta: str | None = None
     volta_stop: str | bool = False
     segno: bool = False
+    segno_label: str = "segno"
     coda: bool = False
     to_coda: bool = False
     dal_segno: bool = False
+    da_capo: bool = False
+    jump_to: str = "segno"
+    jump_until: str | None = None
     fine: bool = False
     rehearsal: list[str] = dataclasses.field(default_factory=list)
     tempo: tuple[str, float] | None = None
@@ -130,6 +134,19 @@ class Bar:
     clef_octave: int = 0
     base: float = 0.0
     clefs: list[tuple[int, Fraction, Clef]] = dataclasses.field(default_factory=list)
+
+
+JUMP_ENDS = frozenset({"coda", "fine"})
+
+
+def is_jump(bar: Bar) -> bool:
+    """Tell a bar ending in a jump back: D.S. to a segno by its label, or D.C. to the start.
+
+    Returns:
+        Whether the bar jumps back.
+
+    """
+    return bar.dal_segno or bar.da_capo
 
 
 @dataclasses.dataclass
