@@ -22,7 +22,7 @@ if TYPE_CHECKING:
 
     from muse.song import Song
 
-PRACTICE_SECONDS_PER_SONG = 600
+PRACTICE_STALL_SECONDS = 300
 ARGC = 5
 SILENT_DB = -60.0
 AUDIO_SECONDS_PER_VIDEO = 600
@@ -76,6 +76,16 @@ def verify_audio(
     if refused:
         msg = f"practice audio refused (MUSE_MSCORE={app}): " + "; ".join(refused)
         raise SystemExit(msg)
+
+
+def written(folder: pathlib.Path) -> int:
+    """Count the bytes every file in the videos folder holds: an export writes its video and audio there as it goes.
+
+    Returns:
+        The folder's total file size in bytes.
+
+    """
+    return sum(path.stat().st_size for path in folder.iterdir() if path.is_file())
 
 
 def find_source(folders: list[pathlib.Path], name: str) -> pathlib.Path:
@@ -153,9 +163,10 @@ def main() -> None:
         job.write_text(json.dumps(made), encoding="utf-8")
         launch.heavy(
             [app, "--view-mode", "practice", "-j", str(job)],
-            PRACTICE_SECONDS_PER_SONG * len(made),
+            PRACTICE_STALL_SECONDS,
             check=True,
             env=launch.mscore_environment(),
+            progress=lambda: written(videos),
         )
     verify_audio([pathlib.Path(str(one["out"])) for one in made], app)
 
