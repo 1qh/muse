@@ -128,6 +128,7 @@ class Bar:
     jump_to: str = "segno"
     jump_until: str | None = None
     fine: bool = False
+    unprinted: set[str] = dataclasses.field(default_factory=set)
     rehearsal: list[str] = dataclasses.field(default_factory=list)
     tempo: tuple[str, float] | None = None
     wedges: list[tuple[float, float, str]] = dataclasses.field(default_factory=list)

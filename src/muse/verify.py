@@ -159,10 +159,13 @@ def final_route(root: ET.Element) -> Score:
     for part in parts:
         for bar, measure in zip(bars, part.findall("measure"), strict=False):
             for sound in measure.iter("sound"):
-                bar.segno |= bool(sound.get("segno"))
+                if sound.get("segno"):
+                    bar.segno, bar.segno_label = True, sound.get("segno") or "segno"
                 bar.coda |= bool(sound.get("coda"))
                 bar.to_coda |= bool(sound.get("tocoda"))
-                bar.dal_segno |= bool(sound.get("dalsegno"))
+                if sound.get("dalsegno"):
+                    bar.dal_segno, bar.jump_to = True, sound.get("dalsegno") or "segno"
+                bar.da_capo |= bool(sound.get("dacapo"))
                 bar.fine |= bool(sound.get("fine"))
             for repeat in measure.iter("repeat"):
                 bar.repeat_start |= repeat.get("direction") == "forward"
@@ -231,7 +234,7 @@ class FinalRoute:
     repeats: dict[int, tuple[int, int]] = field(default_factory=dict)
     endings: dict[int, tuple[int, set[int], int]] = field(default_factory=dict)
     counts: dict[int, int] = field(default_factory=dict)
-    segno: int | None = None
+    segnos: dict[str, int] = field(default_factory=dict)
     coda: int | None = None
 
 
@@ -270,7 +273,7 @@ def read_final_repeats(measure: ET.Element, number: int, reader: EndingReader, r
 def read_final_navigation(root: ET.Element, bars: list[Bar]) -> FinalRoute:
     route = FinalRoute(
         coda=next((bar.number for bar in bars if bar.coda), None),
-        segno=next((bar.number for bar in bars if bar.segno), None),
+        segnos={bar.segno_label: bar.number for bar in reversed(bars) if bar.segno},
     )
     reader = EndingReader()
     for number, measure in enumerate(root.findall("part")[0].findall("measure"), 1):
@@ -317,9 +320,12 @@ def final_jump_destination(bar: Bar, route: FinalRoute, walk: FinalWalk) -> int 
     if walk.jumped and not walk.coda_taken and bar.to_coda and route.coda is not None:
         walk.coda_taken = True
         return route.coda
-    if bar.dal_segno and not walk.jumped and route.segno is not None:
+    if bar.da_capo and not walk.jumped:
         walk.jumped = True
-        return route.segno
+        return 1
+    if bar.dal_segno and not walk.jumped and bar.jump_to in route.segnos:
+        walk.jumped = True
+        return route.segnos[bar.jump_to]
     return None
 
 

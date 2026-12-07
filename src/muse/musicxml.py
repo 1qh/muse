@@ -10,6 +10,7 @@ from typing import TYPE_CHECKING
 from xml.sax.saxutils import escape
 
 from muse import chordnames
+from muse.model import is_jump
 
 if TYPE_CHECKING:
     from muse.model import Bar, Chord, Clef, Event, Head, Orchestra, Part, Score, Text
@@ -451,13 +452,20 @@ def _opening_directions(bar: Bar) -> list[str]:
         f'<rehearsal enclosure="square">{escape(mark)}</rehearsal></direction-type></direction>'
         for mark in bar.rehearsal
     )
-    if bar.segno:
+    if bar.segno and bar.segno_label == "segno":
         out.append(
             '<direction placement="above"><direction-type><segno/></direction-type><sound segno="segno"/></direction>',
         )
-    if bar.coda:
+    elif bar.segno:
+        word = "Segno" + bar.segno_label.removeprefix("segno")
         out.append(
-            '<direction placement="above"><direction-type><coda/></direction-type><sound coda="coda"/></direction>',
+            f'<direction placement="above"><direction-type><words>{word}</words></direction-type>'
+            f'<sound segno="{bar.segno_label}"/></direction>',
+        )
+    if bar.coda:
+        hidden = ' print-object="no"' if "coda" in bar.unprinted else ""
+        out.append(
+            f'<direction placement="above"><direction-type><coda{hidden}/></direction-type><sound coda="coda"/></direction>',
         )
     return out
 
@@ -525,6 +533,18 @@ def _voices_xml(bar: Bar, part: int, voices: list[list[Event]], time: tuple[int,
     return out
 
 
+def jump_word_of(bar: Bar) -> str:
+    """Spell a bar's jump as the word the import keeps and `jumps.jump_word` reads back: D.S. or D.C., the segno's number, the end.
+
+    Returns:
+        The jump word.
+
+    """
+    kind = "D.C." if bar.da_capo else "D.S." + bar.jump_to.removeprefix("segno")
+    ending = {"coda": " al Coda", "fine": " al Fine", None: ""}[bar.jump_until]
+    return kind + ending
+
+
 def _closing_directions(bar: Bar) -> list[str]:
     out = []
     if bar.to_coda:
@@ -532,14 +552,17 @@ def _closing_directions(bar: Bar) -> list[str]:
             '<direction placement="above"><direction-type><words>To Coda</words></direction-type>'
             '<sound tocoda="coda"/></direction>',
         )
-    if bar.dal_segno:
+    if is_jump(bar):
+        word = jump_word_of(bar)
+        sound = 'dacapo="yes"' if bar.da_capo else f'dalsegno="{bar.jump_to}"'
         out.append(
-            '<direction placement="above"><direction-type><words>D.S. al Coda</words></direction-type>'
-            '<sound dalsegno="segno"/></direction>',
+            f'<direction placement="above"><direction-type><words>{word}</words></direction-type>'
+            f"<sound {sound}/></direction>",
         )
     if bar.fine:
+        hidden = ' print-object="no"' if "fine" in bar.unprinted else ""
         out.append(
-            '<direction placement="above"><direction-type><words>Fine</words></direction-type>'
+            f'<direction placement="above"><direction-type><words{hidden}>Fine</words></direction-type>'
             '<sound fine="yes"/></direction>',
         )
     return out

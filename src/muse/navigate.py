@@ -34,8 +34,9 @@ def expected_order(score: Score) -> list[int]:
     repeat_from = 1
     passed: set[int] = set()
     after_jump = False
+    jumped = False
     coda = next((b.number for b in bars if b.coda), None)
-    segno = next((b.number for b in bars if b.segno), None)
+    segnos = {b.segno_label: b.number for b in reversed(bars) if b.segno}
     guard = 0
     while i <= len(bars):
         guard += 1
@@ -52,6 +53,8 @@ def expected_order(score: Score) -> list[int]:
             i += 1
             continue
         order.append(i)
+        if after_jump and bar.fine:
+            return order
         if after_jump and bar.to_coda and coda is not None and coda != 0:
             i = coda
             after_jump = False
@@ -60,9 +63,10 @@ def expected_order(score: Score) -> list[int]:
             passed.add(repeat_from)
             i = repeat_from
             continue
-        if bar.dal_segno and not after_jump and segno is not None and segno != 0:
-            after_jump = True
-            i = segno
+        target = 1 if bar.da_capo else segnos.get(bar.jump_to) if bar.dal_segno else None
+        if target is not None and not after_jump and not jumped:
+            after_jump = jumped = True
+            i = target
             continue
         i += 1
     return order

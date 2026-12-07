@@ -12,7 +12,7 @@ import re
 import pymupdf
 
 from muse import audio, bravura, leland, orchestral, symbolfont
-from muse.model import Orchestra, Score, UnknownEncodingError
+from muse.model import Orchestra, Score, UnknownEncodingError, is_jump
 from muse.smufl import PRIVATE_USE
 
 MAJOR = {
@@ -221,6 +221,39 @@ def orchestra_of(path: pathlib.Path) -> Orchestra:
     return found
 
 
+SIGNS_FILE = "signs.json"
+UNPRINTED_SIGNS = frozenset({"coda", "fine"})
+
+
+def add_unprinted_signs(path: pathlib.Path, score: Score) -> None:
+    """Set the signs the owner confirmed the writer meant and never printed, from the source folder's signs file.
+
+    Raises:
+        SongRefusedError: an entry names a bar the score lacks or a sign the model cannot carry.
+
+    """
+    signs = path.parent / SIGNS_FILE
+    if not signs.exists():
+        return
+    for entry in json.loads(signs.read_text(encoding="utf-8")).get(path.stem, []):
+        number, sign = int(entry["bar"]), str(entry["sign"])
+        if sign not in UNPRINTED_SIGNS or not 1 <= number <= len(score.bars):
+            msg = f"{signs}: {path.stem} asks for {sign!r} at bar {number}, of {len(score.bars)} bars"
+            raise SongRefusedError(msg)
+        bar = score.bars[number - 1]
+        setattr(bar, sign, True)
+        bar.unprinted.add(sign)
+
+
+def settle_jump_ends(score: Score) -> None:
+    """Give a jump with no printed end the end its score's signs imply: the coda when a To Coda exists, else Fine."""
+    to_coda = any(bar.to_coda for bar in score.bars)
+    fine = any(bar.fine for bar in score.bars)
+    for bar in score.bars:
+        if is_jump(bar) and bar.jump_until is None:
+            bar.jump_until = "coda" if to_coda else "fine" if fine else None
+
+
 def decode(path: pathlib.Path) -> Score:
     if is_orchestral(path):
         msg = f"{path.name}: a full score is read by orchestra_of, never as a lead sheet"
@@ -232,6 +265,8 @@ def decode(path: pathlib.Path) -> Score:
     score.minor = None if found is None else found[2] == "m"
     for bar in score.bars:
         bar.source_line = bar.new_system
+    add_unprinted_signs(path, score)
+    settle_jump_ends(score)
     return score
 
 

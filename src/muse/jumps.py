@@ -27,17 +27,51 @@ WORDS = {
 }
 
 
-def sign_marker(sym: str) -> str:
+def sign_marker(sym: str, label: str | None = None) -> str:
     """Build a visible marker: both the printed sign and the jump target; the style sizes it.
+
+    A numbered segno keeps the segno's look under its own label, so each jump names the 1 it returns to.
 
     Returns:
         The marker element.
 
     """
     return (
-        f"<Marker><style>repeat_left</style><text><sym>{sym}</sym></text><label>{LABELS[sym]}</label>"
+        f"<Marker><style>repeat_left</style><text><sym>{sym}</sym></text><label>{label or LABELS[sym]}</label>"
         f"<markerType>{LABELS[sym]}</markerType><markerCenterOnSymbol>0</markerCenterOnSymbol>"
         f"<musicSymbolSize>{SIGN_SIZE}</musicSymbolSize></Marker>"
+    )
+
+
+JUMP_WORD = re.compile(r"(D\.S\.|D\.C\.)(\d?)(?: al (Coda|Fine))?")
+NUMBERED_SEGNO_WORD = re.compile(r"Segno(\d)")
+FINE = "<Marker><style>repeat_right</style><text>Fine</text><label>fine</label><markerType>fine</markerType></Marker>"
+
+
+def jump_word(word: str) -> str | None:
+    """Spell 1 jump word the writer emits as MuseScore's own playable element, or none for any other word.
+
+    D.S. and D.C. jump to a segno by its number or to the start, and play until the coda or Fine, else to the end;
+    a numbered segno is a marker under its own label; Fine is the fine marker. MuseScore plays each by these labels.
+
+    Returns:
+        The element, or none when the word is no jump.
+
+    """
+    if word == "Fine":
+        return FINE
+    if numbered := NUMBERED_SEGNO_WORD.fullmatch(word):
+        return sign_marker("segno", f"segno{numbered[1]}")
+    found = JUMP_WORD.fullmatch(word)
+    if found is None:
+        return None
+    kind, number, end = found.groups()
+    target = "start" if kind == "D.C." else f"segno{number}"
+    until = {"Coda": "coda", "Fine": "fine", None: ""}[end]
+    shown = "<sym>segno</sym>" if kind == "D.S." else "D.C."
+    return (
+        f"<Jump><musicSymbolSize>{SIGN_SIZE}</musicSymbolSize><text>{shown}</text><jumpTo>{target}</jumpTo>"
+        f"<playUntil>{until}</playUntil><continueAt>{'codab' if until == 'coda' else ''}</continueAt></Jump>"
     )
 
 
@@ -49,6 +83,22 @@ def staff_text(inner: str) -> re.Pattern[str]:
 
     """
     return re.compile(r"\s*<StaffText>(?:(?!</StaffText>).)*?<text>" + inner + r"</text>\s*</StaffText>", re.DOTALL)
+
+
+HIDDEN = "<visible>0</visible>"
+
+
+def kept_hidden(element: str, replaced: str) -> str:
+    """Carry an invisible staff text's visibility onto the element that replaces it: a sign added unprinted plays unseen.
+
+    Returns:
+        The element, hidden when the text it replaces was.
+
+    """
+    if HIDDEN not in replaced:
+        return element
+    opening = element.index(">") + 1
+    return element[:opening] + HIDDEN + element[opening:]
 
 
 def rewrite(text: str, words: dict[str, str], sign: Callable[[str], str], clearance: float | None = None) -> str:
@@ -64,12 +114,21 @@ def rewrite(text: str, words: dict[str, str], sign: Callable[[str], str], cleara
         pattern = staff_text(re.escape(word))
         while found := pattern.search(text):
             start = text.rfind("<voice>", 0, found.start())
-            text = text[:start] + element + text[start : found.start()] + text[found.end() :]
+            placed = kept_hidden(element, found[0])
+            text = text[:start] + placed + text[start : found.start()] + text[found.end() :]
+    spelled = staff_text(r"([^<]*)")
+    for found in reversed(list(spelled.finditer(text))):
+        element = jump_word(found[1])
+        if element is not None:
+            start = text.rfind("<voice>", 0, found.start())
+            placed = kept_hidden(element, found[0])
+            text = text[:start] + placed + text[start : found.start()] + text[found.end() :]
     for sym in LABELS:
         pattern = staff_text(f"<sym>{sym}</sym>")
         for found in reversed(list(pattern.finditer(text))):
             start = text.rfind("<voice>", 0, found.start())
-            text = text[:start] + sign(sym) + text[start : found.start()] + text[found.end() :]
+            placed = kept_hidden(sign(sym), found[0])
+            text = text[:start] + placed + text[start : found.start()] + text[found.end() :]
             chord = text.find("<Harmony>", start)
             if clearance is not None and chord != -1 and chord < text.find("</Measure>", start):
                 at = chord + len("<Harmony>")
