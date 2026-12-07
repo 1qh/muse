@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import atexit
 import contextlib
+import dataclasses
 import errno
 import json
 import os
@@ -344,25 +345,33 @@ def checked(
     return done
 
 
+@dataclasses.dataclass(frozen=True)
+class Stall:
+    """A deadline on a run's progress rather than its total time: the run dies only when its reading stops moving.
+
+    A loaded machine slows a long export without stopping it, so a total deadline kills work still advancing.
+    """
+
+    seconds: float
+    reading: Callable[[], int]
+
+
 def heavy(
     argv: list[str],
-    timeout: float,
+    timeout: float | Stall,
     *,
     check: bool = False,
     cwd: pathlib.Path | None = None,
     env: dict[str, str] | None = None,
-    progress: Callable[[], int] | None = None,
 ) -> subprocess.CompletedProcess[str]:
     """Run 1 heavy tool, MuseScore or the optical cross-check, waiting for a free slot first.
 
     Args:
         argv: The tool path followed by its arguments.
-        timeout: The run's deadline, excluding the wait for a slot; with progress, the longest stall allowed.
+        timeout: The run's deadline, excluding the wait for a slot, or a stall window over an advancing reading.
         check: Whether a non-zero exit raises a failed-run error.
         cwd: The tool's working directory.
         env: The tool's environment, inherited when omitted.
-        progress: A reading of the run's advancing output, such as bytes written; a run whose reading still moves
-            is never killed, since a loaded machine slows a long export without stopping it.
 
     Returns:
         The finished run with its exit status and captured output.
@@ -393,13 +402,14 @@ def heavy(
             raise ToolMissingError(msg) from error
         with process:
             try:
-                out, err = _communicate(process, timeout, progress)
+                out, err = _communicate(process, timeout)
             except subprocess.TimeoutExpired as expired:
                 where = sample(process.pid)
                 process.kill()
                 process.communicate()
-                stalled = "no progress for the whole window; " if progress is not None else ""
-                raise TimedOutError(argv, timeout, output=f"{stalled}stack sampled to {where}") from expired
+                stalled = "no progress for the whole window; " if isinstance(timeout, Stall) else ""
+                seconds = timeout.seconds if isinstance(timeout, Stall) else timeout
+                raise TimedOutError(argv, seconds, output=f"{stalled}stack sampled to {where}") from expired
         done = subprocess.CompletedProcess(argv, process.returncode, out, err)
         if process.returncode and any(sign in err for sign in REFUSED_BY_LOCK):
             msg = f"{UNAVAILABLE} ({argv[0]} failed: {err.strip()[-200:]})"
@@ -412,12 +422,8 @@ def heavy(
 PROGRESS_POLL_SECONDS = 5.0
 
 
-def _communicate(
-    process: subprocess.Popen[str],
-    timeout: float,
-    progress: Callable[[], int] | None,
-) -> tuple[str, str]:
-    """Wait for a run, ending it at the deadline, or with progress, at a stall of that length.
+def _communicate(process: subprocess.Popen[str], timeout: float | Stall) -> tuple[str, str]:
+    """Wait for a run, ending it at its deadline, or for a stall window, once its reading stops moving that long.
 
     Returns:
         The run's standard output and error.
@@ -426,17 +432,17 @@ def _communicate(
         subprocess.TimeoutExpired: the run passed its deadline, or stalled that long.
 
     """
-    if progress is None:
+    if not isinstance(timeout, Stall):
         return process.communicate(timeout=timeout)
-    last, moved = progress(), time.monotonic()
+    last, moved = timeout.reading(), time.monotonic()
     while True:
         try:
             return process.communicate(timeout=PROGRESS_POLL_SECONDS)
         except subprocess.TimeoutExpired:
-            now, reading = time.monotonic(), progress()
+            now, reading = time.monotonic(), timeout.reading()
             if reading != last:
                 last, moved = reading, now
-            elif now - moved > timeout:
+            elif now - moved > timeout.seconds:
                 raise
 
 

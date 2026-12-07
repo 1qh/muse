@@ -1041,11 +1041,11 @@ def test_a_run_still_writing_outlives_its_stall_window_and_a_stalled_one_dies(
     monkeypatch.setattr(launch, "PROGRESS_POLL_SECONDS", 0.2)
     grows = tmp_path / "grows"
     writer = f"for i in 1 2 3 4 5 6 7 8; do echo x >> {grows}; sleep 0.5; done"
-    done = launch.heavy(["sh", "-c", writer], 1.5, progress=lambda: grows.stat().st_size if grows.exists() else 0)
+    done = launch.heavy(["sh", "-c", writer], launch.Stall(1.5, lambda: grows.stat().st_size if grows.exists() else 0))
     assert done.returncode == 0
     assert grows.read_text().count("x") == 8
     with pytest.raises(subprocess.TimeoutExpired) as caught:
-        launch.heavy(["sleep", "30"], 1.0, progress=lambda: 0)
+        launch.heavy(["sleep", "30"], launch.Stall(1.0, lambda: 0))
     assert "no progress" in str(caught.value.output)
 
 

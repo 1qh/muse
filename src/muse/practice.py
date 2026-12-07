@@ -163,10 +163,9 @@ def main() -> None:
         job.write_text(json.dumps(made), encoding="utf-8")
         launch.heavy(
             [app, "--view-mode", "practice", "-j", str(job)],
-            PRACTICE_STALL_SECONDS,
+            launch.Stall(PRACTICE_STALL_SECONDS, lambda: written(videos)),
             check=True,
             env=launch.mscore_environment(),
-            progress=lambda: written(videos),
         )
     verify_audio([pathlib.Path(str(one["out"])) for one in made], app)
 
