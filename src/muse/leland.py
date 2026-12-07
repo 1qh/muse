@@ -43,7 +43,7 @@ KNOWN = {
 }
 SHARP_ORDER, FLAT_ORDER = "FCGDAEB", "BEADGCF"
 CREDIT_TOP, CREDIT_BOTTOM = 62.0, 770.0
-CHORD_KIND = {"M7": "maj7", "M9": "maj9", "maj": "", "Maj7": "maj7"}
+CHORD_KIND = {"M7": "maj7", "M9": "maj9", "maj": "", "Maj7": "maj7", "mM7": "mmaj7", "mMaj7": "mmaj7"}
 ROOT_LETTERS = frozenset("ABCDEFG")
 STAFF_REACH = 60.0
 DISPLACED = 9.5

@@ -207,9 +207,13 @@ function shortfalls(all) {
         if (next >= 1e9) continue
         var lack = right(a) + CLEAR + MARGIN - next
         if (lack > 0) {
+            if (b && next === left(b) && tickOf(b.measure) === tickOf(a.measure)) {  // the later chord of a crowded pair inside 1 bar: room opens before it alone
+                short.push({ measure: a.measure, lack: lack, segment: b.segment })
+                continue
+            }
             var at = -1
-            for (var k = 0; k < short.length; k++) if (tickOf(short[k].measure) === tickOf(a.measure)) at = k
-            if (at < 0) short.push({ measure: a.measure, lack: lack })
+            for (var k = 0; k < short.length; k++) if (!short[k].segment && tickOf(short[k].measure) === tickOf(a.measure)) at = k
+            if (at < 0) short.push({ measure: a.measure, lack: lack, segment: null })
             else short[at].lack = Math.max(short[at].lack, lack)
         }
     }
@@ -253,6 +257,10 @@ function widen(short) {
     curScore.startCmd()
     for (var i = 0; i < short.length; i++) {
         var m = short[i].measure
+        if (short[i].segment) {  // a crowded pair inside 1 bar: the later chord's segment takes the lack as leading space, so the bar grows by that alone
+            short[i].segment.leadingSpace = short[i].segment.leadingSpace + short[i].lack
+            continue
+        }
         if (perLine[lineKey(m)] === 1) continue
         var w = m.bbox.width
         var s = m.userStretch
@@ -362,6 +370,9 @@ function measureMode(all) {
     seatStarts(all)
     var bars = measures()
     var need = {}
+    var extra = {}  // per bar tick, the leading space its crowded pairs open
+    var widthAt = {}
+    for (var w = 0; w < bars.length; w++) widthAt[tickOf(bars[w])] = bars[w].bbox.width
     for (var i = 0; i < all.length; i++) {
         var a = all[i]
         var bar = a.measure
@@ -378,10 +389,16 @@ function measureMode(all) {
             next = sameBar ? (all[i + 1].segment.tick - tickOf(bar)) / length : 1
         }
         var room = right(a) - left(a) + CLEAR + MARGIN
+        if (sameBar) {  // a crowded pair inside 1 bar opens its lack as leading space before the later chord: the bar grows by that much, never by a share
+            var lack = room - (left(all[i + 1]) - left(a))
+            if (lack > 0) extra[tickOf(bar)] = (extra[tickOf(bar)] || 0) + lack
+            continue
+        }
         var wanted = next > at ? room / (next - at) : width
         if (a.segment.tick === tickOf(bar) && next > 0) wanted = (left(a) - edge + room) / next  // a beat-1 chord sits a fixed distance in, past any sign: absolute room before the next chord's share
         need[tickOf(bar)] = Math.max(need[tickOf(bar)] || width, wanted)
     }
+    for (var t in extra) need[t] = Math.max(need[t] || 0, Number(extra[t]) + widthAt[t])
     curScore.setMetaTag("museSeatError", "")
     curScore.setMetaTag("museChordShare", bars.map(function (m) { return Math.max(1, (need[tickOf(m)] || m.bbox.width) / m.bbox.width).toFixed(4) }).join(","))
 }
@@ -408,7 +425,7 @@ function main() {
         var short = shortfalls(all)
         var moved = curScore.metaTag("museEven") === "0" ? 0 : even()  // the caller evens from a fresh render when it says so
         var widening = curScore.metaTag("museEven") !== "0" || curScore.metaTag("museWiden") === "1"  // a bar with notes widens for its chords only where the caller allows it
-        var wide = widening ? short : short.filter(function (item) { return !isNoted(item.measure) })  // an empty bar always widens for its chords; the caller then evens its line's empty bars to the widest
+        var wide = widening ? short : short.filter(function (item) { return item.segment || !isNoted(item.measure) })  // an empty bar always widens for its chords, and a crowded pair inside any bar opens its gap before the later chord; the caller then evens its line's empty bars to the widest
         if (!wide.length && !moved) break
         if (wide.length) widen(wide)
     }

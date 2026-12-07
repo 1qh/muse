@@ -34,6 +34,7 @@ SHORT = {
     "dim7": "o7",
     "7(b9)": "7b9",
     "m7(add4)": "m7add4",
+    "mmaj7": "m^7",
 }
 CHECK_SECONDS = 240
 PLAYS = {
@@ -47,6 +48,7 @@ PLAYS = {
     "o7": [0, 3, 6, 9],
     "7b9": [1, 4, 7, 9, 10],
     "m7add4": [0, 2, 4, 7, 9],
+    "m^7": [0, 4, 8, 9],
 }
 CHORD_FILE = pathlib.Path(__file__).with_name("chords.xml")
 Runner = Callable[..., None]
