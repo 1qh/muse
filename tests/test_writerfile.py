@@ -18,7 +18,7 @@ def measure(notes: str) -> str:
 WHOLE = "<note><pitch><step>{step}</step><octave>4</octave></pitch><duration>4</duration><voice>1</voice><type>whole</type></note>"
 
 
-def test_a_2nd_part_of_1_staff_reads_as_the_2nd_staff() -> None:
+def test_a_second_part_of_1_staff_reads_as_the_second_staff() -> None:
     root = ET.fromstring(
         "<score-partwise>"
         f"<part id='P1'>{measure(WHOLE.format(step='C'))}</part>"
@@ -32,7 +32,7 @@ def test_a_2nd_part_of_1_staff_reads_as_the_2nd_staff() -> None:
     assert [head.step for voice in bar.voices2 for event in voice for head in event.heads] == ["G"]
 
 
-def test_a_3rd_part_is_refused_by_name() -> None:
+def test_a_third_part_is_refused_by_name() -> None:
     parts = "".join(f"<part id='P{n}'>{measure(WHOLE.format(step='C'))}</part>" for n in (1, 2, 3))
     with pytest.raises(writerfile.WriterFileError, match="3 parts"):
         writerfile.read(ET.fromstring(f"<score-partwise>{parts}</score-partwise>"), "fixture")
