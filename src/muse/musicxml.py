@@ -70,6 +70,8 @@ def harmony(chord: Chord, onset: Fraction) -> str:
 
 
 ARTICULATION_XML = {
+    "staccato": "<staccato/>",
+    "scoop": "<scoop/>",
     "tenuto": "<tenuto/>",
     "strong-accent-up": '<strong-accent type="up"/>',
     "strong-accent-down": '<strong-accent type="down"/>',
@@ -184,6 +186,10 @@ def _first_head_notations(ev: Event) -> list[str]:
         nota.append('<ornaments><tremolo type="single">3</tremolo></ornaments>')
     if ev.trill:
         nota.append("<ornaments><trill-mark/></ornaments>")
+    if "inverted-mordent" in ev.marks:
+        nota.append("<ornaments><inverted-mordent/></ornaments>")
+    ends = [end for end in ("stop", "start") if f"glissando-{end}" in ev.marks]
+    nota.extend(f'<glissando type="{end}" line-type="wavy"/>' for end in ends)
     if ev.fermata:
         nota.append("<fermata/>")
     return nota
@@ -257,6 +263,8 @@ def set_beam_states(voice: list[Event]) -> None:
         nxt = i + 1 < len(voice) and voice[i + 1].beam == ev.beam
         if prev or nxt:
             ev.beam_state = "continue" if prev and nxt else "end" if prev else "begin"
+    if any(ev.tuplet_state for ev in voice):
+        return
     run = Fraction(0)
     for ev in voice:
         if not ev.tuplet:

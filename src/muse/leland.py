@@ -68,6 +68,7 @@ TIE_START_REACH = 9
 TIE_HEAD_REACH = 12
 TIE_END_REACH = 8
 SIGN_PAIR = 2
+STAFF_PATH = "lllll"
 STEM_MATCH = 0.3
 
 GlyphSpan = tuple[str, float, float, float, str, float, list[pdftext.Char]]
@@ -565,6 +566,9 @@ def _read_drawings(page: pdftext.RawPage, page_number: int) -> _Drawn:
         r = d["rect"]
         if kinds == "l":
             _line(next(item for item in d["items"] if item[0] == "l"), d, drawn)
+        elif kinds == STAFF_PATH:
+            for line in [item for item in d["items"] if item[0] == "l"]:
+                _line(line, d, drawn)
         elif kinds == "llll":
             _quad([item for item in d["items"] if item[0] == "l"], d, page, drawn)
         elif kinds == "cc":

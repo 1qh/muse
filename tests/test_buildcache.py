@@ -140,8 +140,9 @@ def test_a_print_mode_build_is_never_reused_as_strict(tmp_path: pathlib.Path, mo
 class FinishedChild:
     """A song worker that has already exited with a given code."""
 
-    def __init__(self, code: int) -> None:
+    def __init__(self, code: int, stderr: bytes = b"") -> None:
         self.code = code
+        self.stderr = stderr
         self.pid = 0
 
     def wait(self) -> int:
@@ -157,15 +158,14 @@ class FinishedChild:
         """
         return self.code
 
-    @staticmethod
-    def communicate() -> tuple[None, bytes]:
+    def communicate(self) -> tuple[None, bytes]:
         """Read the completed child's captured diagnostics.
 
         Returns:
-            No captured stdout and empty stderr.
+            No captured stdout, and the stderr the child printed.
 
         """
-        return None, b""
+        return None, self.stderr
 
     def poll(self) -> int:
         return self.code
@@ -181,14 +181,16 @@ def test_a_song_child_hands_back_its_report_or_its_refusal(
         code: int,
         report: dict[str, str] | None,
         reason: str | None,
+        stderr: bytes = b"",
     ) -> Callable[..., FinishedChild]:
         def start(argv: list[str], **_: object) -> FinishedChild:
             assert argv[3] == build.CHILD_FLAG
+            (tmp_path / "Song-refusal.txt").unlink(missing_ok=True)
             if report is not None:
                 (tmp_path / "Song-report.json").write_text(json.dumps(report), encoding="utf-8")
             if reason is not None:
                 (tmp_path / "Song-refusal.txt").write_text(reason, encoding="utf-8")
-            return FinishedChild(code)
+            return FinishedChild(code, stderr)
 
         return start
 
@@ -197,7 +199,11 @@ def test_a_song_child_hands_back_its_report_or_its_refusal(
     monkeypatch.setattr(build.subprocess, "Popen", finished(2, None, "no size fits"))
     assert build.child(tmp_path / "Song-Em.pdf", tmp_path, tmp_path) == (None, "no size fits")
     monkeypatch.setattr(build.subprocess, "Popen", finished(-9, None, None))
-    assert build.child(tmp_path / "Song-Em.pdf", tmp_path, tmp_path) == (None, "child exited -9 with no reason")
+    assert build.child(tmp_path / "Song-Em.pdf", tmp_path, tmp_path) == (None, "child exited -9: it printed nothing")
+    traceback = b"Traceback (most recent call last):\n  File x\nxml.etree.ElementTree.ParseError: not well-formed\n"
+    monkeypatch.setattr(build.subprocess, "Popen", finished(1, None, None, traceback))
+    _, reason = build.child(tmp_path / "Song-Em.pdf", tmp_path, tmp_path)
+    assert "ParseError: not well-formed" in reason
 
 
 def test_a_pass_recorded_under_1_folder_matches_the_same_bytes_under_another(tmp_path: pathlib.Path) -> None:

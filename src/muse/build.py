@@ -465,9 +465,23 @@ def child(
             msg = f"{name}: the build report is not a JSON object"
             raise TypeError(msg)
         return {str(field): value for field, value in loaded.items()}, ""
-    return None, refusal.read_text(
-        encoding="utf-8",
-    ) if refusal.exists() else f"child exited {code} with no reason"
+    if refusal.exists():
+        return None, refusal.read_text(encoding="utf-8")
+    return None, f"child exited {code}: {unexpected_reason(stderr)}"
+
+
+CHILD_REASON_LINES = 3
+
+
+def unexpected_reason(stderr: bytes) -> str:
+    """Name an unexpected failure by the last lines the child printed: its exception, never a bare exit code.
+
+    Returns:
+        The child's last non-empty stderr lines, or a note that it printed none.
+
+    """
+    lines = [line.strip() for line in stderr.decode(errors="replace").splitlines() if line.strip()]
+    return " | ".join(lines[-CHILD_REASON_LINES:]) if lines else "it printed nothing"
 
 
 def _child_gate(src: pathlib.Path, stage: pathlib.Path, work: pathlib.Path, gated_from: pathlib.Path) -> None:

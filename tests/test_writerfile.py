@@ -7,7 +7,7 @@ from fractions import Fraction
 
 import pytest
 
-from muse import song, writerfile
+from muse import musicxml, song, writerfile
 from muse.audio import TimedChord
 from muse.model import Bar, Score
 
@@ -38,6 +38,27 @@ def test_a_second_part_of_1_staff_reads_as_the_second_staff() -> None:
     bar = score.bars[0]
     assert [head.step for voice in bar.voices for event in voice for head in event.heads] == ["C"]
     assert [head.step for voice in bar.voices2 for event in voice for head in event.heads] == ["G"]
+
+
+SEXTUPLET_NOTE = (
+    "<note><pitch><step>C</step><octave>5</octave></pitch><duration>1</duration><voice>1</voice>"
+    "<type>16th</type><time-modification><actual-notes>6</actual-notes><normal-notes>4</normal-notes>"
+    "</time-modification>{notations}</note>"
+)
+
+
+def test_a_tuplet_keeps_the_writer_s_grouping() -> None:
+    first = SEXTUPLET_NOTE.format(notations="<notations><tuplet type='start'/></notations>")
+    middle = SEXTUPLET_NOTE.format(notations="")
+    last = SEXTUPLET_NOTE.format(notations="<notations><tuplet type='stop'/></notations>")
+    rest = "<note><rest/><duration>{d}</duration><voice>1</voice><type>{t}</type></note>"
+    notes = first + middle * 4 + last + rest.format(d=2, t="eighth") + rest.format(d=8, t="half")
+    divided = measure(notes).replace("<divisions>1</divisions>", "<divisions>4</divisions>")
+    score = writerfile.read(ET.fromstring(f"<score-partwise><part id='P1'>{divided}</part></score-partwise>"), "fixture")
+    score.minor = False
+    written = ET.fromstring(musicxml.write(score).encode())
+    kinds = [tuplet.get("type") for tuplet in written.iter("tuplet")]
+    assert kinds == ["start", "stop"]
 
 
 def test_a_third_part_is_refused_by_name() -> None:

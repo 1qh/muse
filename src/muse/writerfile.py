@@ -134,6 +134,24 @@ def head_of(note: ET.Element, x: float) -> Head | None:
     return Head(x, 0.0, step, octave, None, shape, tie_start="start" in ties, tie_stop="stop" in ties, alter=alter)
 
 
+MARKS = frozenset({"staccato", "tenuto", "scoop", "arpeggiate", "tremolo", "inverted-mordent"})
+
+
+def marks_into(notations: ET.Element, event: Event) -> None:
+    """Carry every mark a note's notations hold: accents, fermata, trill, the writer's marks, slurs, glissandos."""
+    event.accent = notations.find("articulations/accent") is not None
+    event.fermata = notations.find("fermata") is not None
+    event.trill = notations.find("ornaments/trill-mark") is not None
+    event.marks = [mark.tag for mark in notations.iter() if mark.tag in MARKS]
+    event.marks += [f"glissando-{glide.get('type')}" for glide in notations.iter("glissando")]
+    grouped = [tuplet.get("type") for tuplet in notations.iter("tuplet") if tuplet.get("type") in {"start", "stop"}]
+    if grouped:
+        event.tuplet_state = grouped[0]
+    slurs = {slur.get("type") for slur in notations.iter("slur")}
+    for head in event.heads[:1]:
+        head.slur_start, head.slur_stop = "start" in slurs, "stop" in slurs
+
+
 def event_of(note: ET.Element, divisions: int, onset: Fraction, beams: list[int]) -> Event:
     """Read 1 note or rest as an event at its onset, with its length, tuplet ratio, beam and marks.
 
@@ -162,10 +180,7 @@ def event_of(note: ET.Element, divisions: int, onset: Fraction, beams: list[int]
         event.beam_state = beam.text
     notations = note.find("notations")
     if notations is not None:
-        event.accent = notations.find("articulations/accent") is not None
-        event.fermata = notations.find("fermata") is not None
-        event.trill = notations.find("ornaments/trill-mark") is not None
-        event.marks = [mark.tag for mark in notations.iter() if mark.tag in {"staccato", "tenuto", "arpeggiate"}]
+        marks_into(notations, event)
     lyric = note.find("lyric")
     sung = None if lyric is None else lyric.findtext("text")
     if lyric is not None and sung is not None and sung.strip():
