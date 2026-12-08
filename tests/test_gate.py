@@ -211,6 +211,17 @@ def test_words_printed_on_each_other_are_found(tmp_path: pathlib.Path) -> None:
     assert [c[2] for c in pdfcheck.text_collisions(path)] == ["Chorus"]
 
 
+def test_words_of_one_text_never_collide_but_a_jump_word_beside_another_text_does(tmp_path: pathlib.Path) -> None:
+    path = tmp_path / "instrument.pdf"
+    doc = pymupdf.open()
+    page = doc.new_page()
+    page.insert_text((100, 100), "To Violin", fontsize=10)
+    page.insert_text((100, 300), "To Coda", fontsize=10)
+    page.insert_text((140, 300), "Chorus", fontsize=10)
+    doc.save(path)
+    assert [c[2] for c in pdfcheck.text_collisions(path)] == ["Chorus"]
+
+
 def test_a_server_error_retries_and_a_real_refusal_does_not(tmp_path: pathlib.Path) -> None:
     seen: list[tuple[str, ...]] = []
 

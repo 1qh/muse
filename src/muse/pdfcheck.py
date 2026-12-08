@@ -434,6 +434,18 @@ def seating_problems(path: pathlib.Path) -> list[str]:
     ]
 
 
+def is_jump(word: tuple, coda_lines: set[tuple[int, int]]) -> bool:
+    """A word of a jump marking; "To" counts only on a line holding "Coda", never in "To Violin".
+
+    Returns:
+        Whether the word belongs to a jump marking.
+
+    """
+    if word[4] == "To":
+        return (word[5], word[6]) in coda_lines
+    return word[4] in JUMP_WORDS
+
+
 def text_collisions(path: pathlib.Path) -> list[tuple[int, float, str]]:
     """Words printed on top of each other, or touching with no gap: page, height, the later word.
 
@@ -448,11 +460,12 @@ def text_collisions(path: pathlib.Path) -> list[tuple[int, float, str]]:
             for w in page.get_text("words")
             if w[3] - w[1] <= MAX_TEXT_BOX and not all(ord(c) in PRIVATE_USE for c in w[4])
         ]
+        coda_lines = {(w[5], w[6]) for w in words if w[4] == "Coda"}
         for i, a in enumerate(words):
             for b in words[i + 1 :]:
                 wide = min(a[2], b[2]) - max(a[0], b[0])
                 tall = min(a[3], b[3]) - max(a[1], b[1])
-                jump = (a[4] in JUMP_WORDS) != (b[4] in JUMP_WORDS)
+                jump = is_jump(a, coda_lines) != is_jump(b, coda_lines)
                 if wide > (-JUMP_GAP if jump else TEXT_OVERLAP) and tall > min(a[3] - a[1], b[3] - b[1]) * TOUCHING_HEIGHT:
                     found.append((number - 1, b[1], b[4]))
     return found

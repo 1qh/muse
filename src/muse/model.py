@@ -104,6 +104,18 @@ class Staff:
 
 
 @dataclasses.dataclass(frozen=True)
+class InstrumentChange:
+    """A switch of the lead staff's instrument at an onset, with the words printed there and the MIDI program it plays."""
+
+    onset: Fraction
+    words: str
+    name: str
+    short: str
+    musicxml_id: str
+    program: int
+
+
+@dataclasses.dataclass(frozen=True)
 class StaffName:
     """A staff's printed name on the first line and its short name on every later line; empty when it prints none."""
 
@@ -126,6 +138,7 @@ class Bar:
     new_page: bool = False
     voices: list[list[Event]] = dataclasses.field(default_factory=list)
     others: list[Staff] = dataclasses.field(default_factory=list)
+    instrument_changes: list[InstrumentChange] = dataclasses.field(default_factory=list)
     chords: list[Chord] = dataclasses.field(default_factory=list)
     texts: list[Text] = dataclasses.field(default_factory=list)
     repeat_start: bool = False

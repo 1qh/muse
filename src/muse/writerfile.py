@@ -10,12 +10,13 @@ import pathlib
 import re
 import tempfile
 import xml.etree.ElementTree as ET
+import zipfile
 from fractions import Fraction
 
 from muse import launch
 from muse.audio import TimedChord
 from muse.leland import CHORD_KIND
-from muse.model import Bar, Event, Head, Lyric, Score, Staff, StaffName, Text, settle_staves
+from muse.model import Bar, Event, Head, InstrumentChange, Lyric, Score, Staff, StaffName, Text, settle_staves
 from muse.musicxml import SHAPES, TYPES
 
 EXPORT_SECONDS = 120
@@ -284,13 +285,41 @@ def barline_into(barline: ET.Element, bar: Bar) -> None:
         bar.double = True
 
 
+@dataclasses.dataclass(frozen=True)
+class Instrument:
+    """1 instrument of the part list: its name, MusicXML id and MIDI program (0-based, as MuseScore stores it)."""
+
+    name: str
+    musicxml_id: str
+    program: int
+
+
+def instruments_of(root: ET.Element) -> dict[str, Instrument]:
+    """Read every score-instrument of the part list with the MIDI program its midi-instrument gives (1-based there).
+
+    Returns:
+        Each instrument by its id.
+
+    """
+    programs = {
+        midi.get("id"): int(midi.findtext("midi-program") or "1") - 1 for midi in root.iter("midi-instrument")
+    }
+    return {
+        each.get("id", ""): Instrument(
+            each.findtext("instrument-name") or "", each.findtext("instrument-sound") or "", programs.get(each.get("id"), 0),
+        )
+        for each in root.iter("score-instrument")
+    }
+
+
 @dataclasses.dataclass
 class Reading:
-    """Carry divisions per quarter, bar length and staff count between measures."""
+    """Carry divisions per quarter, bar length, staff count and the part list's instruments between measures."""
 
     divisions: int = 1
     length: Fraction = dataclasses.field(default_factory=lambda: Fraction(4))
     staves: int = 1
+    instruments: dict[str, Instrument] = dataclasses.field(default_factory=dict)
 
 
 @dataclasses.dataclass
@@ -354,6 +383,14 @@ def measure_of(node: ET.Element, at: int, reading: Reading) -> Bar:
             bar.chords.append(chord_of(child, placed(child, measure.position, reading.divisions)))
         elif child.tag == "direction":
             direction_into(child, bar, placed(child, measure.position, reading.divisions))
+        elif child.tag == "sound" and (change := child.find("instrument-change")) is not None:
+            instrument = reading.instruments.get(change.get("id", ""))
+            if instrument is not None:
+                bar.instrument_changes.append(
+                    InstrumentChange(
+                        measure.position, "", instrument.name, instrument.name, instrument.musicxml_id, instrument.program,
+                    ),
+                )
         elif child.tag == "barline":
             barline_into(child, bar)
         elif child.tag == "note":
@@ -414,7 +451,7 @@ def read(root: ET.Element, name: str) -> Score:
     if not parts:
         msg = f"{name}: no part holds a note"
         raise WriterFileError(msg)
-    reading = Reading()
+    reading = Reading(instruments=instruments_of(root))
     bars = [measure_of(node, at, reading) for at, node in enumerate(parts[0].findall("measure"), 1)]
     if not bars:
         msg = f"{name}: no bars"
@@ -443,4 +480,39 @@ def decode(path: pathlib.Path) -> Score:
     """
     with tempfile.TemporaryDirectory(prefix="writerfile-") as folder:
         root = export(path, pathlib.Path(folder))
-    return read(root, path.name)
+    score = read(root, path.name)
+    words = change_words(path)
+    for bar in score.bars:
+        texts = words.get(bar.number, [])
+        if len(texts) != len(bar.instrument_changes):
+            msg = f"{path.name}: bar {bar.number} holds {len(bar.instrument_changes)} instrument changes, the file {len(texts)}"
+            raise WriterFileError(msg)
+        bar.instrument_changes = [
+            dataclasses.replace(change, words=text) for change, text in zip(bar.instrument_changes, texts, strict=True)
+        ]
+    return score
+
+
+def change_words(path: pathlib.Path) -> dict[int, list[str]]:
+    """Read each measure's InstrumentChange texts from the writer's file itself, the only place they are exact.
+
+    Returns:
+        The texts per 1-based measure of the first staff, in order.
+
+    Raises:
+        WriterFileError: The file holds no score.
+
+    """
+    with zipfile.ZipFile(path) as archive:
+        name = next((n for n in archive.namelist() if n.endswith(".mscx")), None)
+        if name is None:
+            msg = f"{path.name}: no score inside"
+            raise WriterFileError(msg)
+        score = ET.fromstring(escaped_ampersands(archive.read(name).decode("utf-8")))
+    staff = score.find("Score/Staff")
+    found: dict[int, list[str]] = {}
+    for number, measure in enumerate([] if staff is None else staff.iter("Measure"), 1):
+        for change in measure.iter("InstrumentChange"):
+            text = change.find("text")
+            found.setdefault(number, []).append("".join(text.itertext()).strip() if text is not None else "")
+    return found

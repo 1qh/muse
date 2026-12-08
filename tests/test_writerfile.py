@@ -3,6 +3,7 @@
 import json
 import pathlib
 import xml.etree.ElementTree as ET
+import zipfile
 from fractions import Fraction
 
 import pytest
@@ -38,6 +39,37 @@ def test_a_second_part_of_1_staff_reads_as_the_second_staff() -> None:
     bar = score.bars[0]
     assert [head.step for voice in bar.voices for event in voice for head in event.heads] == ["C"]
     assert [head.step for voice in bar.others[0].voices for event in voice for head in event.heads] == ["G"]
+
+
+def test_an_instrument_change_reads_its_instrument_and_0_based_program() -> None:
+    bar = measure("<sound><instrument-change id='P1-I2'/></sound>" + WHOLE.format(step="C"))
+    root = ET.fromstring(
+        "<score-partwise><part-list><score-part id='P1'><part-name>Piano</part-name>"
+        "<score-instrument id='P1-I1'><instrument-name>Piano</instrument-name>"
+        "<instrument-sound>keyboard.piano</instrument-sound></score-instrument>"
+        "<score-instrument id='P1-I2'><instrument-name>Violin</instrument-name>"
+        "<instrument-sound>strings.violin</instrument-sound></score-instrument>"
+        "<midi-instrument id='P1-I1'><midi-program>1</midi-program></midi-instrument>"
+        "<midi-instrument id='P1-I2'><midi-program>41</midi-program></midi-instrument>"
+        "</score-part></part-list>"
+        f"<part id='P1'>{bar}</part>"
+        "</score-partwise>",
+    )
+    (change,) = writerfile.read(root, "fixture").bars[0].instrument_changes
+    assert (change.name, change.musicxml_id, change.program) == ("Violin", "strings.violin", 40)
+
+
+def test_change_words_reads_each_measure_s_instrument_change_text_without_markup(tmp_path: pathlib.Path) -> None:
+    mscz = tmp_path / "song.mscz"
+    with zipfile.ZipFile(mscz, "w") as archive:
+        archive.writestr(
+            "song.mscx",
+            "<museScore><Score><Staff id='1'><Measure><voice/></Measure><Measure><voice>"
+            "<InstrumentChange><text>To Violin</text></InstrumentChange>"
+            "<InstrumentChange><text><font size='1'/>To Piano</text></InstrumentChange>"
+            "</voice></Measure></Staff></Score></museScore>",
+        )
+    assert writerfile.change_words(mscz) == {2: ["To Violin", "To Piano"]}
 
 
 SEXTUPLET_NOTE = (

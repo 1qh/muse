@@ -13,10 +13,11 @@ import threading
 import xml.etree.ElementTree as ET
 import zipfile
 from typing import TYPE_CHECKING, NamedTuple, TypedDict
+from xml.sax.saxutils import escape
 
 from muse import buildcache, chordnames, chordseat, jumps, launch, mode, musicxml, pdfcheck, pdftext, pdfwrite, piano
 from muse.audio import TimedChord, TimedText
-from muse.model import all_voices
+from muse.model import InstrumentChange, all_voices
 
 if TYPE_CHECKING:
     from muse.model import Bar, Score, Text
@@ -113,6 +114,66 @@ def real_jumps(mscz: pathlib.Path, *, clear_chord: bool = False) -> None:
             continue
         text = jumps.rewrite(data.decode("utf-8"), jumps.WORDS, jumps.sign_marker, SIGN_CLEARANCE if clear_chord else None)
         items[name] = text.encode("utf-8")
+    with zipfile.ZipFile(mscz, "w", zipfile.ZIP_DEFLATED) as z:
+        for name, data in items.items():
+            z.writestr(name, data)
+
+
+STAFF_TEXT = re.compile(r"<StaffText>(?:(?!</StaffText>).)*?(<text>(.*?)</text>)\s*</StaffText>", re.DOTALL)
+MARKUP = re.compile(r"<[^>]+>")
+
+
+def instrument_change(change: InstrumentChange, text: str) -> str:
+    """MuseScore's own instrument change: its instrument with names, id and MIDI program, then the source's text.
+
+    Returns:
+        The element.
+
+    """
+    names = (
+        f"<longName>{escape(change.name)}</longName><shortName>{escape(change.short)}</shortName>"
+        f"<trackName>{escape(change.name)}</trackName><instrumentId>{escape(change.musicxml_id)}</instrumentId>"
+    )
+    channel = f'<Channel><program value="{change.program}"/></Channel>'
+    identity = escape(change.musicxml_id.rsplit(".", 1)[-1])
+    return f'<InstrumentChange><Instrument id="{identity}">{names}{channel}</Instrument><init>1</init>{text}</InstrumentChange>'
+
+
+def instrument_changes(text: str, changes: list[InstrumentChange]) -> str:
+    """Replace each instrument change's staff text, in score order, with MuseScore's own instrument change in place.
+
+    Returns:
+        The rewritten text.
+
+    Raises:
+        ValueError: A change's words appear nowhere after the previous change.
+
+    """
+    at = 0
+    for change in changes:
+        found = next(
+            (m for m in STAFF_TEXT.finditer(text, at) if MARKUP.sub("", m[2]).strip() == change.words),
+            None,
+        )
+        if found is None:
+            msg = f"instrument change {change.words!r} has no staff text to replace"
+            raise ValueError(msg)
+        element = instrument_change(change, found[1])
+        text = text[: found.start()] + element + text[found.end() :]
+        at = found.start() + len(element)
+    return text
+
+
+def real_instrument_changes(mscz: pathlib.Path, score: Score) -> None:
+    """Import keeps instrument changes as staff text; replace each with MuseScore's own instrument change."""
+    changes = [change for bar in score.bars for change in bar.instrument_changes]
+    if not changes:
+        return
+    with zipfile.ZipFile(mscz) as z:
+        items = {info.filename: z.read(info.filename) for info in z.infolist()}
+    for name, data in items.items():
+        if name.endswith(".mscx"):
+            items[name] = instrument_changes(data.decode("utf-8"), changes).encode("utf-8")
     with zipfile.ZipFile(mscz, "w", zipfile.ZIP_DEFLATED) as z:
         for name, data in items.items():
             z.writestr(name, data)
@@ -652,6 +713,7 @@ def imported(score: Score, work: pathlib.Path, sheet: str, style: pathlib.Path, 
             run("-S", str(style), "-o", str(fresh), str(xml))
             strip_title_frame(fresh)
             real_jumps(fresh, clear_chord=clear)
+            real_instrument_changes(fresh, score)
             big_signs(fresh)
             fresh.replace(path)
     return path
