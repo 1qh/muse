@@ -207,7 +207,7 @@ function shortfalls(all) {
         if (next >= 1e9) continue
         var lack = right(a) + CLEAR + MARGIN - next
         if (lack > 0) {
-            if (b && next === left(b) && tickOf(b.measure) === tickOf(a.measure)) {  // the later chord of a crowded pair inside 1 bar: room opens before it alone
+            if (b && next === left(b) && tickOf(b.measure) === tickOf(a.measure) && b.segment.elementAt(0)) {  // the later chord of a crowded pair inside 1 bar, on a note or rest: room opens before it alone; a chord over a held note sits on a beat with nothing to space, so its bar stretches
                 short.push({ measure: a.measure, lack: lack, segment: b.segment })
                 continue
             }
@@ -254,11 +254,15 @@ function widen(short) {
     var perLine = {}  // bars per line: a bar alone on its line already spans it, so a wider stretch moves nothing and only runs away
     var all = measures()
     for (var j = 0; j < all.length; j++) perLine[lineKey(all[j])] = (perLine[lineKey(all[j])] || 0) + 1
+    var led = {}  // per bar tick, its bar and the leading space its crowded pairs took this round
     curScore.startCmd()
     for (var i = 0; i < short.length; i++) {
         var m = short[i].measure
-        if (short[i].segment) {  // a crowded pair inside 1 bar: the later chord's segment takes the lack as leading space, so the bar grows by that alone
+        if (short[i].segment) {  // a crowded pair inside 1 bar: the later chord's segment takes the lack as leading space
             short[i].segment.leadingSpace = short[i].segment.leadingSpace + short[i].lack
+            var held = led[tickOf(m)] || { measure: m, lack: 0 }
+            held.lack += short[i].lack
+            led[tickOf(m)] = held
             continue
         }
         if (perLine[lineKey(m)] === 1) continue
@@ -272,6 +276,11 @@ function widen(short) {
         }
         TRIED[tickOf(m)] = { stretch: s, lack: lack }
         m.userStretch = Math.max(next, s * 1.01)
+    }
+    for (var t in led) {  // the bar keeps the room its leads opened: a justified line otherwise takes it back from the bar's other notes
+        var bar = led[t].measure
+        if (perLine[lineKey(bar)] === 1) continue
+        bar.userStretch = bar.userStretch * (bar.bbox.width + led[t].lack) / bar.bbox.width
     }
     curScore.endCmd()
 }

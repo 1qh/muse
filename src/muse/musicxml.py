@@ -534,21 +534,33 @@ def _voices_xml(bar: Bar, part: int, voices: list[list[Event]], time: tuple[int,
     return out
 
 
-def jump_word_of(bar: Bar) -> str:
+def implied_end(score: Score) -> str | None:
+    """The end a jump with no printed one takes: the coda when the score has a To Coda, else Fine when it has one.
+
+    Returns:
+        The implied end, or none for a jump that plays to the score's end.
+
+    """
+    if any(bar.to_coda for bar in score.bars):
+        return "coda"
+    return "fine" if any(bar.fine for bar in score.bars) else None
+
+
+def jump_word_of(bar: Bar, implied: str | None = None) -> str:
     """Spell a bar's jump as the word the import keeps and `jumps.jump_word` reads back.
 
-    D.S. or D.C., then the segno's number, then the end.
+    D.S. or D.C., then the segno's number, then the end: the printed one, else the one the score's signs imply.
 
     Returns:
         The jump word.
 
     """
     kind = "D.C." if bar.da_capo else "D.S." + bar.jump_to.removeprefix("segno")
-    ending = {"coda": " al Coda", "fine": " al Fine", None: ""}[bar.jump_until]
+    ending = {"coda": " al Coda", "fine": " al Fine", None: ""}[bar.jump_until or implied]
     return kind + ending
 
 
-def _closing_directions(bar: Bar) -> list[str]:
+def _closing_directions(bar: Bar, implied: str | None) -> list[str]:
     out = []
     if bar.to_coda:
         out.append(
@@ -556,7 +568,7 @@ def _closing_directions(bar: Bar) -> list[str]:
             '<sound tocoda="coda"/></direction>',
         )
     if is_jump(bar):
-        word = jump_word_of(bar)
+        word = jump_word_of(bar, implied)
         sound = 'dacapo="yes"' if bar.da_capo else f'dalsegno="{bar.jump_to}"'
         out.append(
             f'<direction placement="above"><direction-type><words>{word}</words></direction-type>'
@@ -596,7 +608,7 @@ def measure(bar: Bar, part: int, score: Score, time: tuple[int, int] | None = No
         out.extend(_opening_directions(bar))
     out.extend(_voices_xml(bar, part, voices, time))
     if part == 1:
-        out.extend(_closing_directions(bar))
+        out.extend(_closing_directions(bar, implied_end(score)))
     out.extend(_right_barline(bar, part))
     out.append("</measure>")
     return "".join(out)

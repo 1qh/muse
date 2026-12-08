@@ -86,6 +86,37 @@ def test_seat_mode_widens_a_crowded_bar_from_its_neighbours_and_seats_beat_1_cho
     assert chordseat.problems(score_path, pdf) == []
 
 
+def eighths(number: int, chords: dict[int, Chord]) -> Bar:
+    """Build a bar of 8 eighth notes carrying chords on the given eighths.
+
+    Returns:
+        The bar.
+
+    """
+    events = [Event(at * 50.0, [Head(at * 50.0, 0.0, "E", 5)], Fraction(1, 2), onset=Fraction(at, 2)) for at in range(8)]
+    for at, item in chords.items():
+        item.x = events[at].x
+    return Bar(number, 0, 0.0, 400.0, Fraction(4), voices=[events], chords=list(chords.values()))
+
+
+def test_2_chords_an_eighth_apart_part_by_space_before_the_later_one(tmp_path: pathlib.Path) -> None:
+    close = {4: chord("A", "m6"), 5: chord("A", "mmaj7")}
+    bars = [eighths(1, {0: chord("C")}), eighths(2, close), eighths(3, {0: chord("G")})]
+    score_path = imported(tmp_path, bars, {1})
+    pdf = score_path.with_suffix(".pdf")
+
+    def rendered() -> pathlib.Path:
+        BATCHER.render(score_path, [pdf, pdf.with_suffix(".mpos")], None)
+        return pdf
+
+    layout.seat_inked(score_path, rendered, lambda _probe: True)
+    assert not layout.read_tag(score_path, "museSeatError")
+    assert pdfcheck.chord_collisions(pdf) == []
+    with zipfile.ZipFile(score_path) as archive:
+        text = archive.read(next(n for n in archive.namelist() if n.endswith(".mscx"))).decode()
+    assert re.search(r"<leadingSpace>[0-9.]+</leadingSpace>", text)
+
+
 def test_the_extension_refuses_without_its_gap(tmp_path: pathlib.Path) -> None:
     score_path = imported(tmp_path, [held(1, [chord("C")])], {1})
     layout.run_extension(score_path, score_path)

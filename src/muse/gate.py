@@ -38,12 +38,12 @@ from muse import (
     toolpath,
     verify,
 )
-from muse.song import Song, decode, song_of, sources
+from muse.song import WRITER_FILE, Song, decode, printed, song_of, sources
 
 if TYPE_CHECKING:
     from collections.abc import Callable
 
-    from muse.model import Score
+    from muse.model import Bar, Score
 
 HOMR_SECONDS = 1500
 MIN_HOMR_AGREEMENT = 0.6
@@ -199,6 +199,21 @@ def homr_reading(src: pathlib.Path, page_no: int, work: pathlib.Path, command: s
     return result
 
 
+def homr_groups(src: pathlib.Path, score: Score) -> list[tuple[list[int], list[Bar]]]:
+    """Pair the printed pages homr reads with the bars they hold.
+
+    A PDF source pairs each page with its own bars; a writer's file has no pages, so every printed page pairs with
+    the whole song, aligned once.
+
+    Returns:
+        Each group's page numbers and bars.
+
+    """
+    if src.suffix == WRITER_FILE:
+        return [(list(range(len(pymupdf.open(printed(src))))), score.bars)]
+    return [([at], [bar for bar in score.bars if bar.page == at]) for at in sorted({bar.page for bar in score.bars})]
+
+
 def homr_findings(src: pathlib.Path, score: Score, work: pathlib.Path) -> tuple[list[str], str]:
     command = homr_command()
     if command is None:
@@ -206,13 +221,15 @@ def homr_findings(src: pathlib.Path, score: Score, work: pathlib.Path) -> tuple[
     ours: list[str] = []
     where: list[int] = []
     theirs: list[str] = []
-    for page_no in sorted({bar.page for bar in score.bars}):
-        for bar in (b for b in score.bars if b.page == page_no):
+    page = printed(src)
+    for pages, bars in homr_groups(src, score):
+        for bar in bars:
             for voices in (bar.voices, bar.voices2):
                 for ev in (e for voice in voices for e in voice if e.heads and not e.grace):
                     ours.append(ev.heads[-1].step)
                     where.append(bar.number)
-        theirs += musicxml_letters(homr_reading(src, page_no, work, command))
+        for page_no in pages:
+            theirs += musicxml_letters(homr_reading(page, page_no, work, command))
     share, bars = agreement(ours, where, theirs)
     failures = [f"homr agrees on only {share:.0%} of notes"] if share < MIN_HOMR_AGREEMENT else []
     return failures, f"homr agrees on {share:.0%}; differs near bars {bars}"

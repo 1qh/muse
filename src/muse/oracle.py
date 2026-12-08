@@ -10,6 +10,7 @@ from typing import TYPE_CHECKING
 import pymupdf
 
 from muse import audio, launch
+from muse.song import printed
 
 if TYPE_CHECKING:
     import pathlib
@@ -32,7 +33,7 @@ def tokens(text: str) -> list[str]:
 
 def source_words(path: pathlib.Path) -> collections.Counter[str]:
     words: collections.Counter[str] = collections.Counter()
-    for page in pymupdf.open(path):
+    for page in pymupdf.open(printed(path)):
         for block in page.get_text("dict")["blocks"]:
             for line in block.get("lines", []):
                 for span in line["spans"]:
