@@ -147,6 +147,8 @@ var INK = []  // per chord, its printed ink width in spaces, measured by the cal
 
 function right(item) { return item.index < INK.length ? left(item) + INK[item.index] : item.chord.pagePos.x + item.chord.bbox.x + item.chord.bbox.width }
 
+var SEAT_MOVES = {}  // per chord, its left edge before its last move and the move: a chord that did not follow is left
+
 function seatStarts(all) {
     // every beat-1 chord at its barline, or after what opens its line
     var worst = 0
@@ -158,7 +160,12 @@ function seatStarts(all) {
             if (item.segment.tick !== item.measure.firstSegment.tick) continue
             var gap = left(item) - start(item.measure) + (BIAS[i] || 0)
             if (Math.abs(gap) > BEAT_REACH) continue  // the final checks judge where such a chord prints
+            var last = SEAT_MOVES[i]
+            // a chord whose measured place did not follow its last move (its offset is not what places it) would only
+            // stack moves off the page: it stays, and the final checks judge it
+            if (last && Math.abs(left(item) - last.left) < 0.1 * Math.abs(last.move)) continue
             if (Math.abs(gap) > 0.05) {
+                SEAT_MOVES[i] = { left: left(item), move: gap }
                 item.chord.autoplace = false
                 item.chord.offsetX = item.chord.offsetX - gap
                 worst = Math.max(worst, Math.abs(gap))
