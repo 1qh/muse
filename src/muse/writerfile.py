@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import dataclasses
 import pathlib
+import re
 import tempfile
 import xml.etree.ElementTree as ET
 from fractions import Fraction
@@ -76,7 +77,23 @@ def export(path: pathlib.Path, folder: pathlib.Path) -> ET.Element:
     if not target.exists():
         msg = f"{path.name}: MuseScore wrote no MusicXML"
         raise WriterFileError(msg)
-    return ET.parse(target).getroot()
+    return ET.fromstring(escaped_ampersands(target.read_text(encoding="utf-8")))
+
+
+BARE_AMPERSAND = re.compile(r"&(?![A-Za-z][A-Za-z0-9]*;|#[0-9]+;|#x[0-9A-Fa-f]+;)")
+
+
+def escaped_ampersands(text: str) -> str:
+    """Escape every `&` that starts no XML entity.
+
+    MuseScore's MusicXML export writes a font name such as `UTM A&S Graceland` into an attribute unescaped, which
+    no XML parser accepts; the fix belongs in MuseScoreLite's exporter, and this repair stands until it ships.
+
+    Returns:
+        The text with every bare ampersand escaped.
+
+    """
+    return BARE_AMPERSAND.sub("&amp;", text)
 
 
 def placed(node: ET.Element, position: Fraction, divisions: int) -> Fraction:
@@ -331,6 +348,30 @@ def measure_of(node: ET.Element, at: int, reading: Reading) -> Bar:
     return bar
 
 
+MAX_PARTS = 2
+
+
+def second_part_into(part: ET.Element, bars: list[Bar], name: str) -> None:
+    """Read a 2nd part of 1 staff as each bar's 2nd staff, as a 2-staff system prints it.
+
+    Raises:
+        WriterFileError: the 2nd part has another bar count or a 2nd staff of its own.
+
+    """
+    measures = part.findall("measure")
+    if len(measures) != len(bars):
+        msg = f"{name}: the 2nd part has {len(measures)} bars against {len(bars)}"
+        raise WriterFileError(msg)
+    reading = Reading()
+    for bar, node in zip(bars, measures, strict=True):
+        other = measure_of(node, bar.number, reading)
+        if other.voices2:
+            msg = f"{name}: the 2nd part's bar {bar.number} holds a 2nd staff of its own"
+            raise WriterFileError(msg)
+        bar.voices2 = other.voices
+        bar.texts2 = other.texts
+
+
 def read(root: ET.Element, name: str) -> Score:
     """Build the score model from a writer's file exported to MusicXML: 1 part, its 1st staff and any 2nd.
 
@@ -342,14 +383,17 @@ def read(root: ET.Element, name: str) -> Score:
 
     """
     parts = root.findall("part")
-    if len(parts) != 1:
-        msg = f"{name}: {len(parts)} parts; a lead sheet reads 1 part of 1 or 2 staves"
+    if not 1 <= len(parts) <= MAX_PARTS:
+        msg = f"{name}: {len(parts)} parts; a lead sheet reads 1 part of 1 or 2 staves, or 2 parts of 1 staff each"
         raise WriterFileError(msg)
     reading = Reading()
     bars = [measure_of(node, at, reading) for at, node in enumerate(parts[0].findall("measure"), 1)]
     if not bars:
         msg = f"{name}: no bars"
         raise WriterFileError(msg)
+    if len(parts) == MAX_PARTS:
+        second_part_into(parts[1], bars, name)
+        reading.second = True
     bars[-1].final = True
     flags: list[Issue] = []
     return Score(bars, [], flags, reading.second)
