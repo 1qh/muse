@@ -9,22 +9,25 @@ import pytest
 from test_audio import fold_plan, readings
 
 from muse import audio, musicxml, verify
-from muse.model import Bar, Event, Head, Lyric, Score
+from muse.model import Bar, Event, Head, Lyric, Score, Staff, all_voices
 from muse.song import Song
 
 
 @pytest.mark.parametrize("boundary", ["to_coda", "dal_segno", "repeat_end", "segno", "coda", "repeat_start"])
-def test_boundary_cuts_both_halves_on_both_staves(boundary: str) -> None:
+@pytest.mark.parametrize("staves", [1, 2, 3, 4])
+def test_boundary_cuts_both_halves_on_every_staff(boundary: str, staves: int) -> None:
     bars = []
     for number in (1, 2):
         voices = []
-        for _ in range(2):
+        for _ in range(staves):
             head = Head(0.0, 0.0, "C", 5, tie_start=number == 1, tie_stop=number == 2)
             voices.append([Event(0.0, [head], Fraction(4), lyric=Lyric("held") if number == 1 else None)])
-        bars.append(Bar(number, 0, 0.0, 400.0, Fraction(4), voices=[voices[0]], voices2=[voices[1]]))
+        bars.append(
+            Bar(number, 0, 0.0, 400.0, Fraction(4), voices=[voices[0]], others=[Staff([voice]) for voice in voices[1:]]),
+        )
     setattr(bars[0] if boundary in {"to_coda", "dal_segno", "repeat_end"} else bars[1], boundary, True)
     audio.cut_divergent_ties(bars)
-    for left, right in zip([*bars[0].voices, *bars[0].voices2], [*bars[1].voices, *bars[1].voices2], strict=True):
+    for left, right in zip(all_voices(bars[0]), all_voices(bars[1]), strict=True):
         assert not left[-1].heads[0].tie_start
         assert not right[0].heads[0].tie_stop
         assert left[0].lyric == Lyric("held")

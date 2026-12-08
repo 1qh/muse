@@ -15,7 +15,7 @@ from fractions import Fraction
 from muse import launch
 from muse.audio import TimedChord
 from muse.leland import CHORD_KIND
-from muse.model import Bar, Event, Head, Issue, Lyric, Score, Text
+from muse.model import Bar, Event, Head, Lyric, Score, Staff, StaffName, Text, settle_staves
 from muse.musicxml import SHAPES, TYPES
 
 EXPORT_SECONDS = 120
@@ -286,11 +286,11 @@ def barline_into(barline: ET.Element, bar: Bar) -> None:
 
 @dataclasses.dataclass
 class Reading:
-    """What carries from 1 measure to the next: the divisions per quarter, the bar length, whether a 2nd staff exists."""
+    """Carry divisions per quarter, bar length and staff count between measures."""
 
     divisions: int = 1
     length: Fraction = dataclasses.field(default_factory=lambda: Fraction(4))
-    second: bool = False
+    staves: int = 1
 
 
 @dataclasses.dataclass
@@ -307,6 +307,7 @@ class Measure:
 def attributes_into(node: ET.Element, measure: Measure, reading: Reading) -> None:
     """Read divisions, key and time; a time change sets this bar's length and every later bar's."""
     reading.divisions = number(node, "divisions", reading.divisions)
+    reading.staves = max(reading.staves, number(node, "staves", 1))
     if (key := node.find("key")) is not None:
         measure.bar.key = number(key, "fifths")
     if (time := node.find("time")) is not None:
@@ -318,7 +319,7 @@ def attributes_into(node: ET.Element, measure: Measure, reading: Reading) -> Non
 def note_into(node: ET.Element, measure: Measure, reading: Reading) -> None:
     """Read 1 note into its staff and voice: a chord note joins the event before it, any other advances the cursor."""
     staff, voice = node.findtext("staff") or "1", node.findtext("voice") or "1"
-    reading.second |= staff != "1"
+    reading.staves = max(reading.staves, int(staff))
     chord = node.find("chord") is not None
     onset = measure.last_onset if chord else measure.position
     event = event_of(node, reading.divisions, onset, measure.beams)
@@ -359,59 +360,78 @@ def measure_of(node: ET.Element, at: int, reading: Reading) -> Bar:
             note_into(child, measure, reading)
     bar.right = float(bar.length) * UNIT
     bar.voices = [events for (staff, _), events in sorted(measure.voices.items()) if staff == "1"]
-    bar.voices2 = [events for (staff, _), events in sorted(measure.voices.items()) if staff != "1"]
+    bar.others = [
+        Staff([events for (staff, _), events in sorted(measure.voices.items()) if int(staff) == number])
+        for number in range(2, reading.staves + 1)
+    ]
     return bar
 
 
-MAX_PARTS = 2
+MAX_STAVES_AFTER_FIRST = 1
 
 
-def second_part_into(part: ET.Element, bars: list[Bar], name: str) -> None:
-    """Read a 2nd part of 1 staff as each bar's 2nd staff, as a 2-staff system prints it.
+def sounds(part: ET.Element) -> bool:
+    """Tell a part that holds at least 1 note, not only rests: MuseScore marks every hidden-when-empty staff alike.
+
+    Returns:
+        Whether the part holds a note.
+
+    """
+    return any(note.find("rest") is None for note in part.iter("note"))
+
+
+def other_part_into(part: ET.Element, bars: list[Bar], name: str) -> None:
+    """Append a part of 1 staff to every bar.
 
     Raises:
-        WriterFileError: the 2nd part has another bar count or a 2nd staff of its own.
+        WriterFileError: The named part has another bar count or more than 1 staff.
 
     """
     measures = part.findall("measure")
     if len(measures) != len(bars):
-        msg = f"{name}: the 2nd part has {len(measures)} bars against {len(bars)}"
+        msg = f"{name}: {len(measures)} bars against {len(bars)}"
         raise WriterFileError(msg)
     reading = Reading()
     for bar, node in zip(bars, measures, strict=True):
         other = measure_of(node, bar.number, reading)
-        if other.voices2:
-            msg = f"{name}: the 2nd part's bar {bar.number} holds a 2nd staff of its own"
+        if reading.staves > MAX_STAVES_AFTER_FIRST:
+            msg = f"{name}: bar {bar.number} holds {reading.staves} staves; a part after the first must hold 1 staff"
             raise WriterFileError(msg)
-        bar.voices2 = other.voices
-        bar.texts2 = other.texts
+        bar.others.append(Staff(other.voices, other.texts))
 
 
 def read(root: ET.Element, name: str) -> Score:
-    """Build the score model from a writer's file exported to MusicXML: 1 part, its 1st staff and any 2nd.
+    """Read every part holding a note into its staff in score order; a part of rests only never prints.
 
     Returns:
         The score.
 
     Raises:
-        WriterFileError: the file holds other than 1 part, or no bar.
+        WriterFileError: No kept part or bar exists, or an added part has more than 1 staff.
 
     """
-    parts = root.findall("part")
-    if not 1 <= len(parts) <= MAX_PARTS:
-        msg = f"{name}: {len(parts)} parts; a lead sheet reads 1 part of 1 or 2 staves, or 2 parts of 1 staff each"
+    parts = [part for part in root.findall("part") if sounds(part)]
+    if not parts:
+        msg = f"{name}: no part holds a note"
         raise WriterFileError(msg)
     reading = Reading()
     bars = [measure_of(node, at, reading) for at, node in enumerate(parts[0].findall("measure"), 1)]
     if not bars:
         msg = f"{name}: no bars"
         raise WriterFileError(msg)
-    if len(parts) == MAX_PARTS:
-        second_part_into(parts[1], bars, name)
-        reading.second = True
+    score = Score(bars, [], [])
+    settle_staves(score)
+    names = {part.get("id"): part for part in root.findall("part-list/score-part")}
+    for part in parts[1:]:
+        listed = names.get(part.get("id"))
+        staff_name = StaffName(
+            "" if listed is None else listed.findtext("part-name", ""),
+            "" if listed is None else listed.findtext("part-abbreviation", ""),
+        )
+        other_part_into(part, bars, f"{name}: part {part.get('id')!r} ({staff_name.name})")
+        score.others.append(staff_name)
     bars[-1].final = True
-    flags: list[Issue] = []
-    return Score(bars, [], flags, reading.second)
+    return score
 
 
 def decode(path: pathlib.Path) -> Score:

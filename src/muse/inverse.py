@@ -59,7 +59,7 @@ def check(src: pathlib.Path, out: pathlib.Path, work: pathlib.Path) -> list[str]
         problems.append(f"key {keys}")
     for p_i, part in enumerate(root.findall("part")):
         for m, bar in zip(part.findall("measure"), score.bars, strict=False):
-            voices = bar.voices if p_i == 0 else bar.voices2
+            voices = bar.voices if p_i == 0 else bar.others[p_i - 1].voices
             want = sorted(midi(h.step, h.alter, h.octave) + semis for v in voices for e in v for h in e.heads)
             got = bar_pitches(m)
             if want != got:

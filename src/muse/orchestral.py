@@ -16,7 +16,8 @@ from fractions import Fraction
 from typing import TYPE_CHECKING, Any
 
 from muse import pdftext, symbolfont
-from muse.model import LETTERS, Bar, Clef, Event, Head, Orchestra, Part, Text, Transposition, UnknownGlyphError
+from muse.model import LETTERS, Bar, Clef, Event, Head, Orchestra, Part, Text, Transposition, UnknownGlyphError, all_voices
+from muse.model import Staff as ModelStaff
 from muse.smufl import beam_y
 from muse.symbolfont import (
     ACCENT_BELOW,
@@ -1215,11 +1216,13 @@ def _texts_into(system: System, sheet: Sheet, bar_of: Callable[[str, float], Bar
     for text, x0, _, y, bold, italic in phrases(inside + signs):
         name, number = owner(system, y, below=False)
         bar = bar_of(name, x0)
-        (bar.texts if number == 1 else bar.texts2).append(Text(x0, y, [(text, bold, italic)], above=True))
+        (bar.texts if number == 1 else bar.others[0].texts).append(Text(x0, y, [(text, bold, italic)], above=True))
     for text, x0, _, y, _, _ in phrases(letters):
         name, number = owner(system, y, below=True)
         bar = bar_of(name, x0)
-        (bar.texts if number == 1 else bar.texts2).append(Text(x0, y, [(text, False, True)], above=False, kind="dynamic"))
+        (bar.texts if number == 1 else bar.others[0].texts).append(
+            Text(x0, y, [(text, False, True)], above=False, kind="dynamic"),
+        )
 
 
 def _hairpins_into(system: System, sheet: Sheet, bar_of: Callable[[str, float], Bar]) -> None:
@@ -1228,8 +1231,10 @@ def _hairpins_into(system: System, sheet: Sheet, bar_of: Callable[[str, float], 
             continue
         name, number = owner(system, y, below=True)
         start, stop = bar_of(name, x0), bar_of(name, min(x1, system.bars[-1] - 0.5))
-        (start.texts if number == 1 else start.texts2).append(Text(x0, y, [("", False, False)], above=False, kind=kind))
-        (stop.texts if number == 1 else stop.texts2).append(
+        (start.texts if number == 1 else start.others[0].texts).append(
+            Text(x0, y, [("", False, False)], above=False, kind=kind),
+        )
+        (stop.texts if number == 1 else stop.others[0].texts).append(
             Text(x1, y, [("", False, False)], above=False, kind="wedge-stop"),
         )
 
@@ -1243,7 +1248,7 @@ def _note_mark(system: System, g: Glyph, mark: str, bar_of: Callable[[str, float
     ):
         name = system.names[at]
         bar = bar_of(name, g.x)
-        own = bar.voices2 if at and system.names[at - 1] == name else bar.voices
+        own = bar.others[0].voices if at and system.names[at - 1] == name else bar.voices
         near = [
             e
             for voice in own
@@ -1267,13 +1272,7 @@ def _flags_into(system: System, sheet: Sheet, bar_of: Callable[[str, float], Bar
             continue
         name, _ = owner(system, g.y, below=g.code == ACCENT_BELOW)
         bar = bar_of(name, g.x)
-        events = [
-            e
-            for voices in (bar.voices, bar.voices2)
-            for voice in voices
-            for e in voice
-            if e.heads and abs(e.x - g.x) < ARTICULATION_REACH + 3
-        ]
+        events = [e for voice in all_voices(bar) for e in voice if e.heads and abs(e.x - g.x) < ARTICULATION_REACH + 3]
         if not events:
             msg = f"page {system.page + 1}: {flag} at {g.x:.0f} stands by no note of {name}"
             raise UnreadableError(msg)
@@ -1411,7 +1410,7 @@ def _clef_onsets(part: _Part, bar: Bar, edge: tuple[float, float]) -> None:
     extra = part.frame.page.sheet.extra
     for at_clef, (number, onset, clef) in enumerate(bar.clefs):
         if onset < 0:
-            mine = list((bar.voices if number == 1 else bar.voices2)[0])
+            mine = list((bar.voices if number == 1 else bar.others[0].voices)[0])
             change_x = next(
                 g.x
                 for g in part.changes[part.own[number - 1]]
@@ -1440,8 +1439,7 @@ def _read_bar(reading: Reading, part: _Part, at: int, edge: tuple[float, float])
             event.onset = onset
             onset += event.length
     bar.voices = voices[0]
-    if len(own) > 1:
-        bar.voices2 = voices[1]
+    bar.others = [ModelStaff(voices[number] if number < len(voices) else []) for number in range(1, len(own))]
     _clef_onsets(part, bar, edge)
     curves_into(
         bar,
@@ -1602,7 +1600,7 @@ def curves_into(bar: Bar, curves: list[tuple[float, float, float, float]], step:
 
     A curve between 2 pitches is a slur.
     """
-    heads = [h for voices in (bar.voices, bar.voices2) for voice in voices for event in voice for h in event.heads]
+    heads = [h for voice in all_voices(bar) for event in voice for h in event.heads]
     for x0, y0, x1, y1 in curves:
         left = [h for h in heads if TIE_LEFT_BEFORE <= h.x - x0 <= TIE_LEFT_AFTER and abs(h.y - y0) < 3 * step]
         right = [
@@ -1639,13 +1637,11 @@ def close_ties(bars: list[Bar]) -> None:
 
     With no such pitch the curve was a slur.
     """
-    for staff in (0, 1):
-        for voice_at in range(max(len(bar.voices if staff == 0 else bar.voices2) for bar in bars)):
-            stream = [
-                event
-                for bar in bars
-                for event in ((bar.voices if staff == 0 else bar.voices2)[voice_at : voice_at + 1] or [[]])[0]
-            ]
+    staves = [[bar.voices, *(other.voices for other in bar.others)] for bar in bars]
+    for staff in range(max(len(held) for held in staves)):
+        streams = [held[staff] if staff < len(held) else [] for held in staves]
+        for voice_at in range(max(len(voices) for voices in streams)):
+            stream = [event for voices in streams for voice in voices[voice_at : voice_at + 1] for event in voice]
             _close_stream(stream)
 
 
@@ -1661,12 +1657,14 @@ def finish(reading: Reading) -> Orchestra:
             raise UnreadableError(msg)
         for bar, (page, opens_system, opens_page) in zip(bars, reading.frames, strict=True):
             bar.page, bar.new_system, bar.new_page = page, opens_system, opens_page
+            if reading.staves[name] == BRACED_PAIR and not bar.others:
+                bar.others.append(ModelStaff())
             if (
                 reading.staves[name] == BRACED_PAIR
-                and not bar.voices2
+                and not bar.others[0].voices
                 and not any(event.staff == SECOND_STAFF for voice in bar.voices for event in voice)
             ):
-                bar.voices2 = [[Event(0.0, [], bar.length, bar_rest=True, staff=2)]]
+                bar.others[0].voices = [[Event(0.0, [], bar.length, bar_rest=True, staff=2)]]
         bars[0].key, bars[0].time = reading.keys[name], reading.time
         close_ties(bars)
         parts.append(

@@ -13,7 +13,7 @@ from typing import Literal, Never, TypedDict, Unpack
 import pytest
 
 from muse import build, fullcheck, fullscore, gate, musicxml, orchestral, pdftext, port, preflight, song, symbolfont
-from muse.model import Bar, Event, Head, Orchestra, Part, Text, UnknownGlyphError
+from muse.model import Bar, Event, Head, Orchestra, Part, Staff, Text, UnknownGlyphError
 
 
 def test_every_full_score_glyph_is_known_with_its_meaning_and_none_reaches_a_lead_sheet() -> None:
@@ -103,12 +103,12 @@ class _NoteExtras(TypedDict, total=False):
 def bar(
     number: int,
     voices: list[list[Event]],
-    voices2: list[list[Event]] | None = None,
+    lower_voices: list[list[Event]] | None = None,
     **kw: Unpack[_BarExtras],
 ) -> Bar:
     made = Bar(number, 0, 0.0, 100.0, Fraction(4), **kw)
     made.voices = voices
-    made.voices2 = voices2 or []
+    made.others = [] if lower_voices is None else [Staff(lower_voices)]
     return made
 
 
@@ -129,7 +129,7 @@ def small_orchestra() -> Orchestra:
     crossing = [note(10.0 + i, "D", 3 + i // 8, Fraction(1, 2), Fraction(i, 2), staff=2 if i < 4 else 1) for i in range(8)]
     harp = bar(1, [crossing], [], key=2, time=(4, 4))
     harp.clefs = [(1, Fraction(0), ("G", 2, 0)), (2, Fraction(0), ("F", 4, 0)), (2, Fraction(2), ("G", 2, 0))]
-    harp.texts2 = [Text(12.0, 0.0, [("p", False, True)], above=False, kind="dynamic")]
+    harp.others[0].texts = [Text(12.0, 0.0, [("p", False, True)], above=False, kind="dynamic")]
     return Orchestra(
         [
             Part("Clarinet I", "Cl. I", 1, orchestral.transposition_of("Clarinet I"), 4, [clarinet]),

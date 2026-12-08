@@ -13,7 +13,7 @@ from fractions import Fraction
 
 from muse import chordnames, launch, scorefile, toolpath
 from muse.audio import TimedChord, divergent_tie_boundary
-from muse.model import Bar, Score
+from muse.model import Bar, Score, all_voices
 from muse.musicxml import EXACT_OVER_NOTE
 from muse.pdfcheck import title_problems
 from muse.song import decode, song_of, sources
@@ -93,7 +93,7 @@ def chord_beat_problems(src: pathlib.Path, path: pathlib.Path) -> list[str]:
     for bar, held in zip(score.bars, staff, strict=False):
         events = [
             event
-            for voice in [*bar.voices, *bar.voices2]
+            for voice in all_voices(bar)
             for event in voice
             if not event.bar_rest and not event.hidden and not event.grace
         ]
@@ -401,7 +401,7 @@ def _content_problems(score: Score, parts: list[ET.Element], problems: list[str]
     notes = chords = 0
     for p_i, part in enumerate(parts):
         for m, bar in zip(part.findall("measure"), score.bars, strict=False):
-            voices = bar.voices if p_i == 0 else bar.voices2
+            voices = bar.voices if p_i == 0 else bar.others[p_i - 1].voices
             want = sorted(midi(h.step, h.alter, h.octave) for v in voices for e in v for h in e.heads)
             got = bar_pitches(m)
             notes += len(got)

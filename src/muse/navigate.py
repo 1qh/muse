@@ -8,6 +8,7 @@ import xml.etree.ElementTree as ET
 from typing import TYPE_CHECKING
 
 from muse import launch
+from muse.model import all_voices
 from muse.song import decode, song_of, sources
 from muse.verify import midi
 
@@ -73,13 +74,7 @@ def expected_order(score: Score) -> list[int]:
 
 
 def signature(bar: Bar, semis: int) -> list[int]:
-    return sorted(
-        midi(h.step, h.alter, h.octave) + semis
-        for voices in (bar.voices, bar.voices2)
-        for v in voices
-        for e in v
-        for h in e.heads
-    )
+    return sorted(midi(h.step, h.alter, h.octave) + semis for v in all_voices(bar) for e in v for h in e.heads)
 
 
 def check(src: pathlib.Path, out: pathlib.Path, work: pathlib.Path) -> tuple[int, int, list[str]]:

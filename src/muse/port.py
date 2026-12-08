@@ -16,6 +16,7 @@ from typing import TYPE_CHECKING, NamedTuple, TypedDict
 
 from muse import buildcache, chordnames, chordseat, jumps, launch, mode, musicxml, pdfcheck, pdftext, pdfwrite, piano
 from muse.audio import TimedChord, TimedText
+from muse.model import all_voices
 
 if TYPE_CHECKING:
     from muse.model import Bar, Score, Text
@@ -177,7 +178,7 @@ def tied_out(bar: Bar) -> bool:
         Whether a tie leaves the bar.
 
     """
-    return any(head.tie_start for voice in [*bar.voices, *bar.voices2] if voice for head in voice[-1].heads)
+    return any(head.tie_start for voice in all_voices(bar) if voice for head in voice[-1].heads)
 
 
 def last_before(where: list[tuple[int, float, int]], page_no: int) -> int:
@@ -615,7 +616,7 @@ def _timed_xml(score: Score, text: str) -> str:
                 at += 1
     for part_index, part in enumerate(root.findall("part")):
         for measure, bar in zip(part.findall("measure"), score.bars, strict=False):
-            _timed_directions(measure, bar.texts if part_index == 0 else bar.texts2)
+            _timed_directions(measure, bar.texts if part_index == 0 else bar.others[part_index - 1].texts)
     return ET.tostring(root, encoding="unicode")
 
 
@@ -842,9 +843,10 @@ def sizes_between(low: float, high: float) -> list[float]:
 def lift_idle_cues(score: Score) -> None:
     """Move up a cue on a staff with no notes in its bar, or that staff could never hide."""
     for bar in score.bars:
-        if not any(e.heads for v in bar.voices2 for e in v):
-            bar.texts = [*bar.texts, *bar.texts2]
-            bar.texts2 = []
+        for staff in bar.others:
+            if not any(e.heads for voice in staff.voices for e in voice):
+                bar.texts.extend(staff.texts)
+                staff.texts = []
 
 
 def keep_pair(positions: pathlib.Path, pdf: pathlib.Path, target: pathlib.Path) -> None:

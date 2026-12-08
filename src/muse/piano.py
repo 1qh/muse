@@ -7,7 +7,7 @@ import itertools
 import re
 
 from muse.audio import TimedChord
-from muse.model import Bar, Event, Score, Text
+from muse.model import Bar, Event, Score, Text, all_voices
 
 SUNG = re.compile(r"\s*(Verse|Pre-?\s?Chorus|Chorus|Rap|Bridge)[\w-]*\s*:", re.IGNORECASE)
 ENDING = re.compile(r"\s*(End|Ending|Outro)\w*\s*:", re.IGNORECASE)
@@ -16,7 +16,6 @@ PIANO_CUE = re.compile(r"piano|keys?\b|key/|rhodes", re.IGNORECASE)
 MIN_TAIL = 3
 HINT_WORDS = 4
 MIN_LINES = 2
-SECOND_STAFF = 2
 
 
 @dataclasses.dataclass
@@ -37,7 +36,7 @@ def label_of(bar: Bar) -> str:
         The label, or an empty string.
 
     """
-    for text in [*bar.texts, *bar.texts2]:
+    for text in [*bar.texts, *(text for staff in bar.others for text in staff.texts)]:
         whole = "".join(run[0] for run in text.runs)
         if SUNG.match(whole) or ENDING.match(whole):
             return whole.split(":")[0].strip()
@@ -51,7 +50,7 @@ def lyric_of(bar: Bar) -> str:
         The hint words, or an empty string.
 
     """
-    for text in [*bar.texts, *bar.texts2]:
+    for text in [*bar.texts, *(text for staff in bar.others for text in staff.texts)]:
         whole = "".join(run[0] for run in text.runs)
         if SUNG.match(whole) or ENDING.match(whole):
             return whole.split(":", 1)[1].strip().rstrip(".… ")
@@ -59,7 +58,7 @@ def lyric_of(bar: Bar) -> str:
 
 
 def has_notes(bar: Bar) -> bool:
-    return any(e.heads for voices in (bar.voices, bar.voices2) for v in voices for e in v)
+    return any(e.heads for voice in all_voices(bar) for e in voice)
 
 
 def by_number_of(bars: list[Bar], number: int) -> Bar:
@@ -67,7 +66,10 @@ def by_number_of(bars: list[Bar], number: int) -> Bar:
 
 
 def piano_cued(bar: Bar) -> bool:
-    return any(PIANO_CUE.search("".join(run[0] for run in t.runs)) for t in [*bar.texts, *bar.texts2])
+    return any(
+        PIANO_CUE.search("".join(run[0] for run in text.runs))
+        for text in [*bar.texts, *(text for staff in bar.others for text in staff.texts)]
+    )
 
 
 def segments(score: Score) -> list[tuple[int, int]]:
@@ -185,9 +187,7 @@ def parts(score: Score) -> list[Part]:
 
 def _audio_parts(score: Score) -> list[Part]:
     sung = {
-        bar.number
-        for bar in score.bars
-        if any(event.lyric is not None for voice in [*bar.voices, *bar.voices2] for event in voice)
+        bar.number for bar in score.bars if any(event.lyric is not None for voice in all_voices(bar) for event in voice)
     }
     found: list[Part] = []
     for bar in score.bars:
@@ -225,16 +225,18 @@ def staff_of(bars: list[Bar]) -> int:
     """Pick the staff cued piano or keys, otherwise the top; a top staff with no notes gives way to the one that has them.
 
     Returns:
-        The staff number, 1 or 2.
+        The staff number, starting at 1.
 
     """
     for bar in bars:
-        if any(PIANO_CUE.search("".join(run[0] for run in t.runs)) for t in bar.texts2):
-            return 2
-    if any(any(e.heads for v in b.voices2 for e in v) for b in bars) and not any(
-        any(e.heads for v in b.voices for e in v) for b in bars
-    ):
-        return 2
+        for number, staff in enumerate(bar.others, 2):
+            if any(PIANO_CUE.search("".join(run[0] for run in t.runs)) for t in staff.texts):
+                return number
+    if not any(voices_sound(bar.voices) for bar in bars):
+        for bar in bars:
+            for number, staff in enumerate(bar.others, 2):
+                if voices_sound(staff.voices):
+                    return number
     return 1
 
 
@@ -245,7 +247,7 @@ def empty_bar(bar: Bar) -> None:
 
 def _keep_lyrics(bar: Bar, voices: list[list[Event]]) -> None:
     kept = {id(event) for voice in voices for event in voice}
-    if any(event.lyric is not None and id(event) not in kept for voice in [*bar.voices, *bar.voices2] for event in voice):
+    if any(event.lyric is not None and id(event) not in kept for voice in all_voices(bar) for event in voice):
         msg = f"bar {bar.number}: piano reduction would remove a sung syllable; keep its vocal staff"
         raise ValueError(msg)
 
@@ -253,8 +255,9 @@ def _keep_lyrics(bar: Bar, voices: list[list[Event]]) -> None:
 def _reduced_voices(bar: Bar, held: Part | None) -> list[list[Event]]:
     voices: list[list[Event]] = []
     if held is not None:
-        first, second = (bar.voices2, bar.voices) if held.staff == SECOND_STAFF else (bar.voices, bar.voices2)
-        voices = first if voices_sound(first) else second if voices_sound(second) else first
+        staves = [bar.voices, *(staff.voices for staff in bar.others)]
+        first = staves[held.staff - 1]
+        voices = first if voices_sound(first) else next((staff for staff in staves if voices_sound(staff)), first)
     _keep_lyrics(bar, voices)
     return voices
 
@@ -318,13 +321,12 @@ def hit_bars(score: Score) -> set[int]:
         The bar numbers the pianist plays with.
 
     """
-    found = {
-        bar.number
-        for bar in score.bars
-        if any(event.accent for voices in (bar.voices, bar.voices2) for voice in voices for event in voice)
-    }
+    found = {bar.number for bar in score.bars if any(event.accent for voice in all_voices(bar) for event in voice)}
     for at, bar in enumerate(score.bars):
-        if any(HIT_CUE.search("".join(run[0] for run in text.runs)) for text in [*bar.texts, *bar.texts2]):
+        if any(
+            HIT_CUE.search("".join(run[0] for run in text.runs))
+            for text in [*bar.texts, *(text for staff in bar.others for text in staff.texts)]
+        ):
             found.add(bar.number)
             for later in score.bars[at + 1 :]:
                 if later.chords or later.rehearsal or later.final:
@@ -366,7 +368,10 @@ def reduce(score: Score) -> list[Part]:
             part.staff = next(
                 staff
                 for n in range(part.first, part.last + 1)
-                for staff, voices in enumerate((score.bars[n - 1].voices, score.bars[n - 1].voices2), 1)
+                for staff, voices in enumerate(
+                    [score.bars[n - 1].voices, *(other.voices for other in score.bars[n - 1].others)],
+                    1,
+                )
                 if any(event.lyric is not None for voice in voices for event in voice)
             )
     voices = {bar.number: _reduced_voices(bar, keep.get(bar.number)) for bar in score.bars}
@@ -378,13 +383,12 @@ def reduce(score: Score) -> list[Part]:
             bar.voices = voices[bar.number]
             if not bar.voices:
                 bar.voices = [[Event(bar.left, [], bar.length, bar_rest=True, hidden=True)]]
-        bar.voices2 = []
-        bar.texts = [*bar.texts, *bar.texts2]
-        bar.texts2 = []
+        bar.texts = [*bar.texts, *(text for staff in bar.others for text in staff.texts)]
+        bar.others = []
         for text in bar.texts:
             shorten(text)
         if held is not None and not any(e.heads for v in bar.voices for e in v):
             empty_bar(bar)
-    score.has_second_staff = False
+    score.others = []
     clean_ties(score)
     return found

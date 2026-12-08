@@ -9,7 +9,7 @@ from fractions import Fraction
 import pytest
 
 from muse import bravura, chordseat, leland, musicxml, orchestral, piano, port, symbolfont
-from muse.model import Bar, Event, Head, Lyric, Score, Text
+from muse.model import Bar, Event, Head, Lyric, Score, Staff, StaffName, Text
 
 
 def sung(text: str = "la", syllabic: str = "single") -> Event:
@@ -135,9 +135,9 @@ def test_piano_refuses_to_empty_sung_bar_before_mutating() -> None:
 
 def test_piano_refuses_to_discard_other_staff_lyric() -> None:
     bar = measure(1, [sung(), sung("last")])
-    bar.voices2 = [[Event(10.0, [Head(10.0, 0.0, "E", 4)], Fraction(4))]]
-    bar.texts2 = [Text(0.0, 0.0, [("piano", False, False)], above=True)]
-    score = Score([bar], [], [], has_second_staff=True)
+    bar.others = [Staff([[Event(10.0, [Head(10.0, 0.0, "E", 4)], Fraction(4))]])]
+    bar.others[0].texts = [Text(0.0, 0.0, [("piano", False, False)], above=True)]
+    score = Score([bar], [], [], others=[StaffName()])
     original = copy.deepcopy(score)
     with pytest.raises(ValueError, match="keep its vocal staff"):
         piano.reduce(score)

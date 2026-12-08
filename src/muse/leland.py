@@ -9,7 +9,21 @@ from fractions import Fraction
 from typing import TYPE_CHECKING
 
 from muse import pdftext
-from muse.model import LETTERS, Bar, Chord, Event, Head, Issue, Score, Text, UnknownGlyphError, bar_at, mark_bar
+from muse.model import (
+    LETTERS,
+    Bar,
+    Chord,
+    Event,
+    Head,
+    Issue,
+    Score,
+    Text,
+    UnknownGlyphError,
+    bar_at,
+    mark_bar,
+    settle_staves,
+)
+from muse.model import Staff as ModelStaff
 from muse.smufl import BAR_REST, FERMATAS, RESTS, TIME_DIGITS, beam_y
 from muse.symbolfont import parse_chord
 
@@ -625,16 +639,22 @@ def _tuplet_marks(spans: list[GlyphSpan], a: float, b: float, staff: Staff) -> l
 
 def _lower_voices(bar: Bar, group: list[Staff], drawn: _Drawn, sheet: _Sheet) -> None:
     a, b = bar.left, bar.right
-    lower_content = [
-        g
-        for g in group[1].glyphs
-        if a <= g[1] < b - 0.3 and (g[0] in HEADS or g[0] in RESTS or g[0] in FLAGS or g[0] == DOT or g[0] in ACCIDENTALS)
-    ]
-    bar.voices2 = read_events(
-        bar,
-        Reading(lower_content, group[1].base, group[1].step, drawn.stems, drawn.beams, sheet.key),
-        sheet.flags,
-    )
+    for staff in group[1:]:
+        lower_content = [
+            g
+            for g in staff.glyphs
+            if a <= g[1] < b - 0.3
+            and (g[0] in HEADS or g[0] in RESTS or g[0] in FLAGS or g[0] == DOT or g[0] in ACCIDENTALS)
+        ]
+        bar.others.append(
+            ModelStaff(
+                read_events(
+                    bar,
+                    Reading(lower_content, staff.base, staff.step, drawn.stems, drawn.beams, sheet.key),
+                    sheet.flags,
+                ),
+            ),
+        )
     sheet.second = True
 
 
@@ -744,7 +764,9 @@ def decode(path: str) -> Score:
     bare_jumps(bars)
     volta_ends(bars)
     tempo(doc, bars)
-    return Score(bars, [], sheet.flags, sheet.second)
+    score = Score(bars, [], sheet.flags)
+    settle_staves(score)
+    return score
 
 
 TEXT_ABOVE = 40.0
@@ -848,13 +870,16 @@ def _read_jump(low: str, target: Bar) -> bool:
 
 def _add_text(span: GlyphSpan, words: str, base: float, target: Bar, group: list[Staff]) -> None:
     font = span[4]
-    low_staff = len(group) > 1 and (span[2] > group[1].base if is_lyric(font) else span[2] > group[1].top - 14)
-    (target.texts2 if low_staff else target.texts).append(
+    staff_index = max(
+        (i for i, staff in enumerate(group[1:], 1) if span[2] > (staff.base if is_lyric(font) else staff.top - 14)),
+        default=0,
+    )
+    (target.others[staff_index - 1].texts if staff_index else target.texts).append(
         Text(
             span[1],
             span[2],
             [(words, "Bold" in font, "Italic" in font)],
-            span[2] < (group[1].base if low_staff else base),
+            span[2] < (group[staff_index].base if staff_index else base),
             size=span[5] * 0.9,
         ),
     )

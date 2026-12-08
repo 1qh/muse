@@ -8,7 +8,7 @@ from typing import TypedDict, Unpack
 import pytest
 
 from muse import gate, musicxml, piano, port, scorefile, verify
-from muse.model import Bar, Chord, Event, Head, Score, Text
+from muse.model import Bar, Chord, Event, Head, Score, Staff, StaffName, Text
 from muse.song import Song
 
 
@@ -17,8 +17,7 @@ class BarExtras(TypedDict, total=False):
 
     rehearsal: list[str]
     texts: list[Text]
-    texts2: list[Text]
-    voices2: list[list[Event]]
+    others: list[Staff]
     chords: list[Chord]
     time: tuple[int, int]
 
@@ -92,24 +91,24 @@ def test_sung_bars_lose_notes_and_kept_bars_keep_them() -> None:
 def test_second_staff_goes_and_a_piano_cue_chooses_it() -> None:
     score = Score(
         [
-            bar(1, voices2=[[note()]], texts2=[Text(0.0, 0.0, [("PIANO ONLY", True, False)], above=False)]),
-            rest(2, rehearsal=["A"], texts=[lyric("Verse1: a b")]),
+            bar(1, others=[Staff([[note()]], [Text(0.0, 0.0, [("PIANO ONLY", True, False)], above=False)])]),
+            rest(2, others=[Staff()], rehearsal=["A"], texts=[lyric("Verse1: a b")]),
         ],
         [],
         [],
-        has_second_staff=True,
+        others=[StaffName()],
     )
     score.bars[0].voices = [[Event(1.0, [], Fraction(4))]]
     found = piano.reduce(score)
     assert found[0].staff == 2
-    assert not score.has_second_staff
-    assert score.bars[0].voices2 == []
+    assert not score.others
+    assert score.bars[0].others == []
     assert score.bars[0].voices[0][0].heads
     assert [t.runs[0][0] for t in score.bars[0].texts] == ["PIANO ONLY"]
 
 
 def test_top_staff_is_kept_without_a_cue() -> None:
-    assert piano.staff_of([bar(1, voices2=[[note()]])]) == 1
+    assert piano.staff_of([bar(1, others=[Staff([[note()]])])]) == 1
 
 
 def test_hint_lyric_is_shortened_and_its_label_stays() -> None:
@@ -433,15 +432,17 @@ def test_chords_keep_nearby_event_onsets_on_the_other_staff(
         NOTE_CHORD_LENGTH,
         chords=[opening, anchored],
         voices=[[note(first_x, NOTE_CHORD_LENGTH)]],
-        voices2=[
-            [
-                Event(
-                    note_x,
-                    [Head(note_x, NOTE_CHORD_HEAD_Y, "C", NOTE_CHORD_OCTAVE)],
-                    NOTE_CHORD_LENGTH - expected,
-                    onset=expected,
-                ),
-            ],
+        others=[
+            Staff([
+                [
+                    Event(
+                        note_x,
+                        [Head(note_x, NOTE_CHORD_HEAD_Y, "C", NOTE_CHORD_OCTAVE)],
+                        NOTE_CHORD_LENGTH - expected,
+                        onset=expected,
+                    ),
+                ],
+            ]),
         ],
     )
     placed = [(NOTE_CHORD_START, opening), (expected, anchored)]

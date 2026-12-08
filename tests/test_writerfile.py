@@ -9,7 +9,7 @@ import pytest
 
 from muse import musicxml, song, writerfile
 from muse.audio import TimedChord
-from muse.model import Bar, Score
+from muse.model import Bar, Score, StaffName
 
 
 def measure(notes: str) -> str:
@@ -34,10 +34,10 @@ def test_a_second_part_of_1_staff_reads_as_the_second_staff() -> None:
         "</score-partwise>",
     )
     score = writerfile.read(root, "fixture")
-    assert score.has_second_staff
+    assert score.others
     bar = score.bars[0]
     assert [head.step for voice in bar.voices for event in voice for head in event.heads] == ["C"]
-    assert [head.step for voice in bar.voices2 for event in voice for head in event.heads] == ["G"]
+    assert [head.step for voice in bar.others[0].voices for event in voice for head in event.heads] == ["G"]
 
 
 SEXTUPLET_NOTE = (
@@ -61,10 +61,98 @@ def test_a_tuplet_keeps_the_writer_s_grouping() -> None:
     assert kinds == ["start", "stop"]
 
 
-def test_a_third_part_is_refused_by_name() -> None:
-    parts = "".join(f"<part id='P{n}'>{measure(WHOLE.format(step='C'))}</part>" for n in (1, 2, 3))
-    with pytest.raises(writerfile.WriterFileError, match="3 parts"):
-        writerfile.read(ET.fromstring(f"<score-partwise>{parts}</score-partwise>"), "fixture")
+def test_three_parts_keep_their_names_and_write_as_three_parts() -> None:
+    names = (
+        "<part-list><score-part id='P1'><part-name>Lead</part-name></score-part>"
+        "<score-part id='P2'><part-name>Piano &amp; keys</part-name>"
+        "<part-abbreviation>Pno.</part-abbreviation></score-part>"
+        "<score-part id='P3'><part-name>Bass</part-name><part-abbreviation>B.</part-abbreviation></score-part></part-list>"
+    )
+    parts = "".join(
+        f"<part id='P{number}'>{measure(WHOLE.format(step=step))}</part>" for number, step in enumerate(("C", "E", "G"), 1)
+    )
+    score = writerfile.read(ET.fromstring(f"<score-partwise>{names}{parts}</score-partwise>"), "fixture")
+    assert score.others == [StaffName("Piano & keys", "Pno."), StaffName("Bass", "B.")]
+    assert [
+        head.step for staff in score.bars[0].others for voice in staff.voices for event in voice for head in event.heads
+    ] == ["E", "G"]
+    written = ET.fromstring(musicxml.write(score))
+    assert [part.get("id") for part in written.findall("part")] == ["P1", "P2", "P3"]
+    assert [part.findtext("part-name") for part in written.findall("part-list/score-part")] == [
+        "",
+        "Piano & keys",
+        "Bass",
+    ]
+    assert [part.findtext("part-abbreviation") for part in written.findall("part-list/score-part")[1:]] == ["Pno.", "B."]
+    assert [note.findtext("pitch/step") for note in written.findall("part/measure/note")] == ["C", "E", "G"]
+    assert writerfile.read(written, "round trip") == score
+
+
+HIDDEN_WHEN_EMPTY = "<staff-details print-object='no'><staff-lines>5</staff-lines></staff-details>"
+WHOLE_REST = "<note><rest measure='yes'/><duration>4</duration><voice>1</voice></note>"
+
+
+def hidden_when_empty(notes: str) -> str:
+    return measure(notes).replace("</attributes>", f"{HIDDEN_WHEN_EMPTY}</attributes>")
+
+
+def test_a_part_of_rests_only_is_skipped() -> None:
+    root = ET.fromstring(
+        "<score-partwise>"
+        f"<part id='P1'>{measure(WHOLE.format(step='C'))}</part>"
+        f"<part id='P2'>{hidden_when_empty(WHOLE_REST)}</part>"
+        f"<part id='P3'>{hidden_when_empty(WHOLE_REST)}</part>"
+        "</score-partwise>",
+    )
+    score = writerfile.read(root, "fixture")
+    assert score.others == []
+    assert score.bars[0].others == []
+    assert score.bars[0].voices[0][0].heads[0].step == "C"
+
+
+def test_a_part_hidden_where_empty_with_a_note_is_kept() -> None:
+    root = ET.fromstring(
+        "<score-partwise>"
+        f"<part id='P1'>{measure(WHOLE.format(step='C'))}</part>"
+        f"<part id='P2'>{hidden_when_empty(WHOLE.format(step='E'))}</part>"
+        "</score-partwise>",
+    )
+    score = writerfile.read(root, "fixture")
+    assert score.others == [StaffName()]
+    assert score.bars[0].others[0].voices[0][0].heads[0].step == "E"
+
+
+def test_an_added_part_with_two_staves_is_refused_by_name() -> None:
+    lower = measure(WHOLE.format(step="G")).replace("</attributes>", "<staves>2</staves></attributes>")
+    root = ET.fromstring(
+        "<score-partwise><part-list><score-part id='P2'><part-name>Grand piano</part-name>"
+        "</score-part></part-list>"
+        f"<part id='P1'>{measure(WHOLE.format(step='C'))}</part><part id='P2'>{lower}</part></score-partwise>",
+    )
+    with pytest.raises(writerfile.WriterFileError, match=r"Grand piano.*2 staves"):
+        writerfile.read(root, "fixture")
+
+
+def test_staves_declared_later_exist_in_every_bar() -> None:
+    opening = measure(WHOLE.format(step="C"))
+    notes = WHOLE.format(step="C") + "<backup><duration>4</duration></backup>"
+    notes += WHOLE.format(step="E").replace("</note>", "<staff>2</staff></note>")
+    notes += "<backup><duration>4</duration></backup>"
+    notes += WHOLE.format(step="G").replace("</note>", "<staff>3</staff></note>")
+    later = measure(notes).replace("number='1'", "number='2'")
+    root = ET.fromstring(f"<score-partwise><part id='P1'>{opening}{later}</part></score-partwise>")
+    score = writerfile.read(root, "fixture")
+    assert score.others == [StaffName(), StaffName()]
+    assert [len(bar.others) for bar in score.bars] == [2, 2]
+    assert [staff.voices for staff in score.bars[0].others] == [[], []]
+    assert [staff.voices[0][0].heads[0].step for staff in score.bars[1].others] == ["E", "G"]
+    written = ET.fromstring(musicxml.write(score))
+    assert [len(part.findall("measure")) for part in written.findall("part")] == [2, 2, 2]
+    assert [part.get("print-object") for part in written.findall("part-list/score-part/part-name")] == [
+        "no",
+        "no",
+        "no",
+    ]
 
 
 def test_corrections_move_a_mistyped_chord_and_add_an_unprinted_fine(tmp_path: pathlib.Path) -> None:

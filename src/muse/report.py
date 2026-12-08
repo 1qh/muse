@@ -21,7 +21,8 @@ def lines(src: pathlib.Path) -> list[str]:
     result = []
     for bar in score.bars:
         rows = []
-        for name, voices in (("A", bar.voices), ("B", bar.voices2)):
+        for index, voices in enumerate([bar.voices, *(staff.voices for staff in bar.others)]):
+            name = chr(ord("A") + index)
             for voice in voices:
                 total = sum((e.length for e in voice), Fraction(0))
                 ok = "" if total == bar.length else f"!{total}"

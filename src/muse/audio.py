@@ -16,7 +16,7 @@ from statistics import median
 from typing import NotRequired, TypedDict, cast
 
 from muse import scorefile
-from muse.model import Bar, Chord, Event, Head, Lyric, Score, Text
+from muse.model import Bar, Chord, Event, Head, Lyric, Score, Staff, Text, all_voices, settle_staves
 
 NATURALS = {"A": 9, "B": 11, "C": 0, "D": 2, "E": 4, "F": 5, "G": 7}
 MAJOR_FIFTHS = (0, -5, 2, -3, 4, -1, 6, 1, -4, 3, -2, 5)
@@ -917,6 +917,18 @@ def line_voice(
     return voice, previous
 
 
+def line_staff(bar: Bar) -> Staff:
+    """Give the staff an instrument line is written on, the bar's 1st other staff, adding it when the bar has none.
+
+    Returns:
+        The staff below the lead staff.
+
+    """
+    if not bar.others:
+        bar.others.append(Staff())
+    return bar.others[0]
+
+
 def add_lines(
     score: Score,
     reduced: dict[str, list[MelodyNote]],
@@ -943,11 +955,12 @@ def add_lines(
             if not spans:
                 previous = {}
                 continue
+            staff = line_staff(bar)
             if last_written + 1 != index or last_source + 1 != source:
                 previous = {}
-                bar.texts2.append(TimedText(0.0, 0.0, [(name[:1].upper() + name[1:], False, False)], above=True))
+                staff.texts.append(TimedText(0.0, 0.0, [(name[:1].upper() + name[1:], False, False)], above=True))
             voice, previous = line_voice(spans, keys[source], bar.length, previous)
-            bar.voices2.append(voice)
+            staff.voices.append(voice)
             clef_pitches.setdefault(bar.number, []).append(centre)
             last_written, last_source = index, source
     active_clef = None
@@ -957,7 +970,7 @@ def add_lines(
             if clef != active_clef:
                 bar.clefs.append((2, Fraction(0), clef))
                 active_clef = clef
-    score.has_second_staff = any(bar.voices2 for bar in score.bars)
+    settle_staves(score)
 
 
 def read_fold(path: Path, beats: list[list[float]]) -> FoldPlan:
@@ -1083,7 +1096,7 @@ def divergent_tie_boundary(left: Bar, right: Bar) -> bool:
 
 
 def cut_outgoing_ties(bar: Bar) -> None:
-    for voice in [*bar.voices, *bar.voices2]:
+    for voice in all_voices(bar):
         for event in voice:
             if event.onset + event.length == bar.length:
                 for head in event.heads:
@@ -1091,7 +1104,7 @@ def cut_outgoing_ties(bar: Bar) -> None:
 
 
 def cut_incoming_ties(bar: Bar) -> None:
-    for voice in [*bar.voices, *bar.voices2]:
+    for voice in all_voices(bar):
         for event in voice:
             if event.onset == 0:
                 for head in event.heads:
@@ -1274,7 +1287,7 @@ def add_cues(score: Score, path: Path, beats: list[list[float]], mapping: list[i
 
 def validate(score: Score) -> None:
     for bar in score.bars:
-        for voice in [*bar.voices, *bar.voices2]:
+        for voice in all_voices(bar):
             at = Fraction(0)
             for event in voice:
                 if event.onset != at or event.length <= 0:

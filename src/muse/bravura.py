@@ -132,7 +132,7 @@ def decode(path: str) -> Score:
     wire_ties(bars, ties)
     bars[-1].final = True
     _stop_voltas(bars)
-    return Score(bars, [], sheet.flags, has_second_staff=False, clef_octave=-1)
+    return Score(bars, [], sheet.flags, clef_octave=-1)
 
 
 def _load_sheet(path: str) -> tuple[_Sheet, list[float], list[pymupdf.Rect]]:

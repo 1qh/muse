@@ -46,7 +46,8 @@ from muse import (
 from muse.chordseat import INK_REACH, TOLERANCE, clean_bearings, crowded, ink_left, sign_end
 from muse.layout import next_bias
 from muse.leland import GlyphSpan, Staff, split_chords, text_owners
-from muse.model import Bar, Chord, Event, Head, Score, Text, bar_at, mark_bar
+from muse.model import Bar, Chord, Event, Head, Score, StaffName, Text, bar_at, mark_bar
+from muse.model import Staff as ModelStaff
 from muse.navigate import expected_order
 from muse.pdfcheck import (
     chord_collisions,
@@ -333,15 +334,16 @@ def test_an_unlabelled_coda_keeps_only_its_closing_run() -> None:
 
 def test_a_kept_bar_takes_notes_from_the_other_staff() -> None:
     bar = _bar(1, notes=True)
-    bar.voices2 = []
+    bar.others = [ModelStaff()]
     part_two = [_bar(2, notes=False), bar]
-    part_two[0].voices2 = [[Event(0.0, [Head(0.0, 0.0, "D", 5)], Fraction(4))]]
+    part_two[0].others = [ModelStaff([[Event(0.0, [Head(0.0, 0.0, "D", 5)], Fraction(4))]])]
     bars = [_bar(1, notes=False), *part_two]
     bars[1].number, bars[2].number = 2, 3
     bars[0].texts = [Text(0.0, 0.0, [("Verse1: words", False, True)], above=False)]
     bars[1].rehearsal = ["Interlude"]
-    bars[1].texts2 = [Text(0.0, 0.0, [("PIANO ONLY", True, False)], above=False)]
-    score = Score(bars, [], [], has_second_staff=True)
+    bars[0].others = [ModelStaff()]
+    bars[1].others[0].texts = [Text(0.0, 0.0, [("PIANO ONLY", True, False)], above=False)]
+    score = Score(bars, [], [], others=[StaffName()])
     piano.reduce(score)
     assert any(e.heads for v in score.bars[2].voices for e in v)
 
@@ -355,10 +357,10 @@ def test_a_line_of_2_staves_refuses_the_one_without_notes() -> None:
 
 def test_a_cue_leaves_a_staff_with_no_notes() -> None:
     bar = _bar(1, notes=True)
-    bar.voices2 = [[Event(0.0, [], Fraction(4))]]
-    bar.texts2 = [Text(0.0, 0.0, [("PIANO ONLY", True, False)], above=False)]
+    bar.others = [ModelStaff([[Event(0.0, [], Fraction(4))]])]
+    bar.others[0].texts = [Text(0.0, 0.0, [("PIANO ONLY", True, False)], above=False)]
     port.lift_idle_cues(Score([bar], [], []))
-    assert bar.texts2 == []
+    assert bar.others[0].texts == []
     assert bar.texts
 
 

@@ -273,14 +273,18 @@ def test_lines_reduce_to_top_voice_only_in_wordless_bars(tmp_path: Path) -> None
     line = [{"end": start + 1, "pitch": pitch, "start": start} for start in (0, 4, 8) for pitch in (48, 60)]
     (folder / "lines-piano.json").write_text(json.dumps(line), encoding="utf-8")
     score = audio.decode(folder)
-    assert score.has_second_staff
-    assert not score.bars[0].voices2
+    assert score.others
+    assert not score.bars[0].others[0].voices
     assert score.bars[1].clefs == [(2, Fraction(0), ("G", 2, 0))]
     assert not score.bars[2].clefs
-    assert score.bars[1].texts2[0].runs == [("Piano", False, False)]
-    assert not score.bars[2].texts2
+    assert score.bars[1].others[0].texts[0].runs == [("Piano", False, False)]
+    assert not score.bars[2].others[0].texts
     assert [
-        (head.step, head.octave) for bar in score.bars for voice in bar.voices2 for event in voice for head in event.heads
+        (head.step, head.octave)
+        for bar in score.bars
+        for voice in bar.others[0].voices
+        for event in voice
+        for head in event.heads
     ] == [("C", 4), ("C", 4)]
 
 

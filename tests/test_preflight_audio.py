@@ -9,7 +9,7 @@ import pytest
 from test_audio import folded_readings, readings
 
 from muse import buildcache, oracle, preflight, song
-from muse.model import Lyric
+from muse.model import Lyric, Staff, StaffName
 
 
 @pytest.fixture
@@ -87,7 +87,10 @@ def test_audio_oracle_refuses_changed_lyrics(audio_source: Path, damage: str) ->
     elif damage == "syllabic":
         sung[0].lyric = Lyric("C", "begin")
     elif damage == "extra":
-        score.bars[0].voices2.append([deepcopy(sung[0])])
+        score.others = [StaffName()]
+        for bar in score.bars:
+            bar.others = [Staff()]
+        score.bars[0].others[0].voices.append([deepcopy(sung[0])])
     else:
         sung[0].lyric = None
         score.bars[0].rehearsal.append("C")

@@ -96,6 +96,22 @@ Clef = tuple[str, int, int]
 
 
 @dataclasses.dataclass
+class Staff:
+    """1 staff below the lead staff in 1 bar: its voices and the texts printed with it."""
+
+    voices: list[list[Event]] = dataclasses.field(default_factory=list)
+    texts: list[Text] = dataclasses.field(default_factory=list)
+
+
+@dataclasses.dataclass(frozen=True)
+class StaffName:
+    """A staff's printed name on the first line and its short name on every later line; empty when it prints none."""
+
+    name: str = ""
+    short: str = ""
+
+
+@dataclasses.dataclass
 class Bar:
     number: int
     page: int
@@ -109,10 +125,9 @@ class Bar:
     source_line: bool = False
     new_page: bool = False
     voices: list[list[Event]] = dataclasses.field(default_factory=list)
-    voices2: list[list[Event]] = dataclasses.field(default_factory=list)
+    others: list[Staff] = dataclasses.field(default_factory=list)
     chords: list[Chord] = dataclasses.field(default_factory=list)
     texts: list[Text] = dataclasses.field(default_factory=list)
-    texts2: list[Text] = dataclasses.field(default_factory=list)
     repeat_start: bool = False
     repeat_end: bool = False
     final: bool = False
@@ -135,6 +150,16 @@ class Bar:
     clef_octave: int = 0
     base: float = 0.0
     clefs: list[tuple[int, Fraction, Clef]] = dataclasses.field(default_factory=list)
+
+
+def all_voices(bar: Bar) -> list[list[Event]]:
+    """Give every voice of a bar, the lead staff's first, then each other staff's in staff order.
+
+    Returns:
+        Every voice of the bar.
+
+    """
+    return [*bar.voices, *(voice for staff in bar.others for voice in staff.voices)]
 
 
 def is_jump(bar: Bar) -> bool:
@@ -191,9 +216,17 @@ class Score:
     bars: list[Bar]
     corrections: list[Issue]
     flags: list[Issue]
-    has_second_staff: bool = False
+    others: list[StaffName] = dataclasses.field(default_factory=list)
     clef_octave: int = 0
     minor: bool | None = None
+
+
+def settle_staves(score: Score) -> None:
+    """Give the score a name for every other staff any bar holds, and every bar as many other staves as it names."""
+    count = max([len(score.others), *(len(bar.others) for bar in score.bars)])
+    score.others.extend(StaffName() for _ in range(count - len(score.others)))
+    for bar in score.bars:
+        bar.others.extend(Staff() for _ in range(count - len(bar.others)))
 
 
 @dataclasses.dataclass(frozen=True)

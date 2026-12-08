@@ -10,7 +10,7 @@ from typing import TYPE_CHECKING
 from xml.sax.saxutils import escape
 
 from muse import chordnames
-from muse.model import is_jump
+from muse.model import all_voices, is_jump
 
 if TYPE_CHECKING:
     from muse.model import Bar, Chord, Clef, Event, Head, Orchestra, Part, Score, Text
@@ -340,8 +340,8 @@ def chord_onsets(bar: Bar, time: tuple[int, int] | None) -> list[tuple[Fraction,
     if not bar.chords:
         return []
     ordered = sorted(bar.chords, key=lambda c: c.x)
-    if not has_heads(bar.voices) and not has_heads(bar.voices2):
-        rests = [e for voice in [*bar.voices, *bar.voices2] for e in voice if not e.bar_rest and not e.hidden]
+    if not has_heads(all_voices(bar)):
+        rests = [e for voice in all_voices(bar) for e in voice if not e.bar_rest and not e.hidden]
         if rests:
             if len(ordered) == SINGLE_CHORD_COUNT:
                 first = next(iter(ordered))
@@ -350,7 +350,7 @@ def chord_onsets(bar: Bar, time: tuple[int, int] | None) -> list[tuple[Fraction,
             if len({onset for onset, _ in aligned}) == len(aligned):
                 return sorted(aligned, key=operator.itemgetter(0))
         return list(zip(empty_bar_onsets(len(ordered), bar.length, time), ordered, strict=True))
-    anchors = bar.voices if has_heads(bar.voices) else bar.voices2
+    anchors = bar.voices if has_heads(bar.voices) else [voice for staff in bar.others for voice in staff.voices]
     if len(ordered) == SINGLE_CHORD_COUNT:
         return [(lone_chord_onset(bar, anchors, ordered[0]), ordered[0])]
     return _noted_chord_onsets(bar, anchors, ordered, time)
@@ -370,7 +370,7 @@ def _noted_chord_onsets(
     """
     events = [
         event
-        for voice in [*bar.voices, *bar.voices2]
+        for voice in all_voices(bar)
         for event in voice
         if not event.bar_rest and not event.hidden and not event.grace
     ]
@@ -529,7 +529,7 @@ def _wedge_stops(bar: Bar, voice: list[Event], j: int, wedge_events: list[tuple[
 
 def _voices_xml(bar: Bar, part: int, voices: list[list[Event]], time: tuple[int, int] | None) -> list[str]:
     out = []
-    bar_texts = list(bar.texts if part == 1 else bar.texts2)
+    bar_texts = list(bar.texts if part == 1 else bar.others[part - 2].texts)
     for voice in voices:
         set_beam_states(voice)
     chords = chord_onsets(bar, bar.time or time) if part == 1 else []
@@ -614,7 +614,7 @@ def _right_barline(bar: Bar, part: int) -> list[str]:
 
 
 def measure(bar: Bar, part: int, score: Score, time: tuple[int, int] | None = None) -> str:
-    voices = bar.voices if part == 1 else bar.voices2
+    voices = bar.voices if part == 1 else bar.others[part - 2].voices
     out = [f'<measure number="{bar.number}">']
     if bar.new_page or bar.new_system:
         out.append(f'<print {"new-page" if bar.new_page else "new-system"}="yes"/>')
@@ -647,18 +647,20 @@ def times(score: Score) -> list[tuple[int, int] | None]:
 
 def write(score: Score) -> str:
     parts = '<score-part id="P1"><part-name print-object="no"></part-name></score-part>'
-    if score.has_second_staff:
-        parts += '<score-part id="P2"><part-name print-object="no"></part-name></score-part>'
-    in_force = times(score)
-    body = (
-        '<part id="P1">' + "".join(measure(b, 1, score, t) for b, t in zip(score.bars, in_force, strict=True)) + "</part>"
-    )
-    if score.has_second_staff:
-        body += (
-            '<part id="P2">'
-            + "".join(measure(b, 2, score, t) for b, t in zip(score.bars, in_force, strict=True))
-            + "</part>"
+    for number, staff in enumerate(score.others, 2):
+        hidden = ' print-object="no"' if not staff.name else ""
+        short_hidden = ' print-object="no"' if not staff.short else ""
+        parts += (
+            f'<score-part id="P{number}"><part-name{hidden}>{escape(staff.name)}</part-name>'
+            f"<part-abbreviation{short_hidden}>{escape(staff.short)}</part-abbreviation></score-part>"
         )
+    in_force = times(score)
+    body = "".join(
+        f'<part id="P{number}">'
+        + "".join(measure(b, number, score, t) for b, t in zip(score.bars, in_force, strict=True))
+        + "</part>"
+        for number in range(1, len(score.others) + 2)
+    )
     return (
         '<?xml version="1.0" encoding="UTF-8"?>\n'
         f'<score-partwise version="4.0"><part-list>{parts}</part-list>{body}</score-partwise>\n'
@@ -775,8 +777,13 @@ def _stream_events(
 
 def _orchestral_streams(bar: Bar, *, two: bool) -> list[str]:
     out = []
-    streams = [(1, voice) for voice in bar.voices] + [(2, voice) for voice in bar.voices2]
-    texts = {1: sorted(bar.texts, key=lambda t: t.x), 2: sorted(bar.texts2, key=lambda t: t.x)}
+    streams = [(1, voice) for voice in bar.voices]
+    if bar.others:
+        streams.extend((2, voice) for voice in bar.others[0].voices)
+    texts = {
+        1: sorted(bar.texts, key=lambda t: t.x),
+        2: sorted(bar.others[0].texts, key=lambda t: t.x) if bar.others else [],
+    }
     first_of = {staff: next((at for at, (s, _) in enumerate(streams) if s == staff), None) for staff in (1, 2)}
     for at, (staff, voice) in enumerate(streams):
         if at:

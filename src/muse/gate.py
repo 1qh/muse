@@ -38,6 +38,7 @@ from muse import (
     toolpath,
     verify,
 )
+from muse.model import all_voices
 from muse.song import WRITER_FILE, Song, decode, printed, song_of, sources
 
 if TYPE_CHECKING:
@@ -224,10 +225,9 @@ def homr_findings(src: pathlib.Path, score: Score, work: pathlib.Path) -> tuple[
     page = printed(src)
     for pages, bars in homr_groups(src, score):
         for bar in bars:
-            for voices in (bar.voices, bar.voices2):
-                for ev in (e for voice in voices for e in voice if e.heads and not e.grace):
-                    ours.append(ev.heads[-1].step)
-                    where.append(bar.number)
+            for ev in (e for voice in all_voices(bar) for e in voice if e.heads and not e.grace):
+                ours.append(ev.heads[-1].step)
+                where.append(bar.number)
         for page_no in pages:
             theirs += musicxml_letters(homr_reading(page, page_no, work, command))
     share, bars = agreement(ours, where, theirs)

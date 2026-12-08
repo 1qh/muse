@@ -13,6 +13,7 @@ from fractions import Fraction
 from typing import TYPE_CHECKING
 
 from muse import chordnames, fullscore, gate, launch, pdfcheck, pdftext, port, scorefile, verify
+from muse.model import all_voices
 from muse.song import Song, orchestra_of
 
 if TYPE_CHECKING:
@@ -68,11 +69,7 @@ def content_problems(orchestra: Orchestra, xml: pathlib.Path) -> list[str]:
         divisions = int(next(element.iter("divisions")).text or 1)
         for measure, bar in zip(measures, part.bars, strict=True):
             want = sorted(
-                verify.midi(h.step, h.alter, h.octave)
-                for voices in (bar.voices, bar.voices2)
-                for voice in voices
-                for e in voice
-                for h in e.heads
+                verify.midi(h.step, h.alter, h.octave) for voice in all_voices(bar) for e in voice for h in e.heads
             )
             got = verify.bar_pitches(measure)
             if got != want:
@@ -135,10 +132,9 @@ def homr_problems(src: pathlib.Path, orchestra: Orchestra, work: pathlib.Path) -
     for page_no in sorted({bar.page for bar in orchestra.parts[0].bars}):
         for part in orchestra.parts:
             for bar in (b for b in part.bars if b.page == page_no):
-                for voices in (bar.voices, bar.voices2):
-                    for ev in (e for voice in voices for e in voice if e.heads and not e.grace):
-                        ours.append(ev.heads[-1].step)
-                        where.append(bar.number)
+                for ev in (e for voice in all_voices(bar) for e in voice if e.heads and not e.grace):
+                    ours.append(ev.heads[-1].step)
+                    where.append(bar.number)
         theirs += gate.musicxml_letters(gate.homr_reading(src, page_no, work, command))
     share, bars = gate.agreement(ours, where, theirs)
     failures = [f"homr agrees on only {share:.0%} of notes"] if share < gate.MIN_HOMR_AGREEMENT else []

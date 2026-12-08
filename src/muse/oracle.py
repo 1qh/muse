@@ -10,6 +10,7 @@ from typing import TYPE_CHECKING
 import pymupdf
 
 from muse import audio, launch
+from muse.model import all_voices
 from muse.song import printed
 
 if TYPE_CHECKING:
@@ -45,7 +46,7 @@ def source_words(path: pathlib.Path) -> collections.Counter[str]:
 def decoded_words(score: Score) -> collections.Counter[str]:
     words: collections.Counter[str] = collections.Counter()
     for bar in score.bars:
-        for text in [*bar.texts, *bar.texts2]:
+        for text in [*bar.texts, *(text for staff in bar.others for text in staff.texts)]:
             words.update(tokens("".join(run[0] for run in text.runs)))
         for mark in bar.rehearsal:
             words.update(tokens(mark))
@@ -94,7 +95,7 @@ def _audio_problems(path: pathlib.Path, score: Score) -> list[str]:
     decoded = collections.Counter(
         (event.lyric.text, event.lyric.syllabic)
         for bar in score.bars
-        for voice in [*bar.voices, *bar.voices2]
+        for voice in all_voices(bar)
         for event in voice
         if event.lyric is not None
     )

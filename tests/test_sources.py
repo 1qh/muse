@@ -27,7 +27,7 @@ from muse import (
     symbolfont,
 )
 from muse.leland import is_lyric
-from muse.model import Score
+from muse.model import Score, all_voices
 from muse.song import decode, encoding, song_of
 
 
@@ -67,7 +67,7 @@ def reading(score: Score) -> str:
     """
     rows = []
     for b in score.bars:
-        for voices in (b.voices, b.voices2):
+        for voices in (b.voices, *(staff.voices for staff in b.others)):
             rows.extend(
                 " ".join(("+".join(f"{h.step}{h.alter}{h.octave}" for h in e.heads) or "r") + f":{e.length}" for e in v)
                 for v in voices
@@ -76,7 +76,8 @@ def reading(score: Score) -> str:
             "|".join(f"{c.root}{c.root_alter}{c.kind}/{c.bass}{c.bass_alter}" for c in b.chords),
             f"{b.repeat_start}{b.repeat_end}{b.volta}{b.segno}{b.coda}{b.to_coda}{b.dal_segno}",
             "|".join(
-                f"{'^' if text.above else 'v'}" + "".join(run[0] for run in text.runs) for text in [*b.texts, *b.texts2]
+                f"{'^' if text.above else 'v'}" + "".join(run[0] for run in text.runs)
+                for text in [*b.texts, *(text for staff in b.others for text in staff.texts)]
             ),
             "|".join(b.rehearsal),
         ))
@@ -93,7 +94,7 @@ def test_bar_count_and_no_flags(name: str) -> None:
 @pytest.mark.parametrize("name", names())
 def test_every_voice_fills_its_bar(name: str) -> None:
     for b in decode(source(name)).bars:
-        for voices in (b.voices, b.voices2):
+        for voices in (b.voices, *(staff.voices for staff in b.others)):
             for v in voices:
                 assert sum((e.length for e in v), Fraction(0)) == b.length, b.number
 
@@ -102,7 +103,7 @@ def test_all_notes_of_a_beam_share_a_group() -> None:
     groups = [
         e.beam
         for b in decode(source(pins()["beam_song"])).bars[34:35]
-        for v in b.voices2
+        for v in b.others[0].voices
         for e in v
         if e.heads and e.length == Fraction(1, 4)
     ]
@@ -134,7 +135,12 @@ def test_no_private_credit_reaches_the_decoded_text() -> None:
     names = (pathlib.Path(os.environ["MUSE_PINS"]).parent / "banned.txt").read_text(encoding="utf-8").split("\n")
     for name in sorted(pins()["songs"]):
         score = decode(source(name))
-        words = " ".join(run[0] for bar in score.bars for text in [*bar.texts, *bar.texts2] for run in text.runs)
+        words = " ".join(
+            run[0]
+            for bar in score.bars
+            for text in [*bar.texts, *(text for staff in bar.others for text in staff.texts)]
+            for run in text.runs
+        )
         assert not [word for word in names if word.strip() and word in words], name
 
 
@@ -154,7 +160,7 @@ def test_no_cue_joins_a_word_across_two_source_spans() -> None:
     for folder in root.split(":"):
         for path in lead_sheets(pathlib.Path(folder)):
             for bar in decode(path).bars:
-                for text in [*bar.texts, *bar.texts2]:
+                for text in [*bar.texts, *(text for staff in bar.others for text in staff.texts)]:
                     joined += [
                         (path.stem, bar.number)
                         for left, right in zip(text.runs, text.runs[1:], strict=False)
@@ -339,7 +345,11 @@ def test_every_lyric_hint_reads_under_the_staff_it_is_printed_under() -> None:
     judged, lost, above = 0, [], []
     for folder in os.environ["MUSE_SOURCES"].split(os.pathsep):
         for path in lead_sheets(pathlib.Path(folder)):
-            texts = [(bar.number, text) for bar in decode(path).bars for text in [*bar.texts, *bar.texts2]]
+            texts = [
+                (bar.number, text)
+                for bar in decode(path).bars
+                for text in [*bar.texts, *(text for staff in bar.others for text in staff.texts)]
+            ]
             for lyric in lyric_spans(path):
                 judged += 1
                 found = [(number, text) for number, text in texts if lyric[:12] in "".join(run[0] for run in text.runs)]
@@ -443,7 +453,7 @@ def test_full_score_reads_every_part_through_every_bar(path: str) -> None:
     for part in score.parts:
         assert len(part.bars) == pin["bars"]
         for b in part.bars:
-            for voices in (b.voices, b.voices2):
+            for voices in (b.voices, *(staff.voices for staff in b.others)):
                 for v in voices:
                     assert sum((e.length for e in v), Fraction(0)) == b.length, (part.name, b.number)
 
@@ -600,7 +610,7 @@ def test_a_line_crossing_a_braced_pair_reads_as_1_line(path: str) -> None:
     score = song.orchestra_of(pathlib.Path(path))
     for name, numbers in pin["crossing"].items():
         part = next(p for p in score.parts if p.name == name)
-        crossing = [b.number for b in part.bars if b.voices2 == []]
+        crossing = [b.number for b in part.bars if b.others[0].voices == []]
         assert crossing == numbers
         for number in numbers:
             (line,) = part.bars[number - 1].voices
@@ -639,7 +649,7 @@ def test_every_orchestral_note_lies_in_a_playable_octave(path: str) -> None:
         (part.name, bar.number, head.octave)
         for part in score.parts
         for bar in part.bars
-        for voices in (bar.voices, bar.voices2)
+        for voices in (bar.voices, *(staff.voices for staff in bar.others))
         for voice in voices
         for event in voice
         for head in event.heads
@@ -681,7 +691,7 @@ def test_every_printed_mark_reaches_its_note(path: str) -> None:
         mark
         for part in score.parts
         for bar in part.bars
-        for voices in (bar.voices, bar.voices2)
+        for voices in (bar.voices, *(staff.voices for staff in bar.others))
         for voice in voices
         for event in voice
         for mark in event.marks
@@ -710,7 +720,12 @@ def test_every_hairpin_reads_as_a_wedge_with_its_end(path: str) -> None:
                 elif abs(b.x - d.x) < 1 and abs(b.y - d.y) < 1 and abs(a.y - c.y) > 1.5:
                     pins["diminuendo"] += 1
     score = song.orchestra_of(pathlib.Path(path))
-    kinds = [text.kind for part in score.parts for bar in part.bars for text in [*bar.texts, *bar.texts2]]
+    kinds = [
+        text.kind
+        for part in score.parts
+        for bar in part.bars
+        for text in [*bar.texts, *(text for staff in bar.others for text in staff.texts)]
+    ]
     assert sum(pins.values()), "no hairpin printed: the guard would judge nothing"
     assert {kind: kinds.count(kind) for kind in pins} == pins
     assert kinds.count("wedge-stop") == sum(pins.values())
@@ -761,5 +776,5 @@ def test_every_printed_fermata_is_read(name: str) -> None:
         if ord(char["c"]) in FERMATA_GLYPHS
     )
     score = decode(path)
-    read = sum(1 for bar in score.bars for voice in [*bar.voices, *bar.voices2] for event in voice if event.fermata)
+    read = sum(1 for bar in score.bars for voice in all_voices(bar) for event in voice if event.fermata)
     assert read == printed

@@ -10,7 +10,21 @@ from fractions import Fraction
 import pymupdf
 
 from muse import pdftext
-from muse.model import LETTERS, Bar, Chord, Event, Head, Issue, Score, Text, UnknownGlyphError, bar_at
+from muse.model import (
+    LETTERS,
+    Bar,
+    Chord,
+    Event,
+    Head,
+    Issue,
+    Score,
+    Staff,
+    Text,
+    UnknownGlyphError,
+    all_voices,
+    bar_at,
+    settle_staves,
+)
 
 HEADS = {
     0xF0CF: ("black", "down"),
@@ -873,7 +887,6 @@ class Decoder:
         self.time = (4, 4)
         self.time_len = Fraction(4)
         self.key = 0
-        self.second = False
         self.first = True
         self.prev_chord: Chord | None = None
         self.open_ties: list[Head] = []
@@ -886,7 +899,9 @@ class Decoder:
         for ours, theirs in self.printed:
             if ours != theirs:
                 self.flags.append(Issue(ours, f"printed bar number {theirs}"))
-        return Score(self.bars, self.corrections, self.flags, self.second)
+        score = Score(self.bars, self.corrections, self.flags)
+        settle_staves(score)
+        return score
 
     def _finish_voltas(self) -> None:
         for i, bar in enumerate(self.bars):
@@ -984,12 +999,13 @@ class Decoder:
             near = [g for g in staff_glyphs[base] if bar.left <= g.x < bar.right - 0.5]
             if idx == 0:
                 self._time_change(bar, near)
+            else:
+                bar.others.append(Staff())
             voices = self._read_staff(bar, _staff(base, near, staff_glyphs[base], beams, size))
             if idx == 0:
                 bar.voices = voices
             else:
-                bar.voices2 = voices
-                self.second = True
+                bar.others[-1].voices = voices
 
     def _time_change(self, bar: Bar, near: list[G]) -> None:
         digits = sorted(
@@ -1021,7 +1037,7 @@ class Decoder:
                 events.append(_rest_event(g, staff.near))
             elif g.code == SIMILE:
                 t = Text(g.x, g.y, [("//", True, False)], above=True, size=10)
-                (bar.texts if staff.base == self.top_base else bar.texts2).append(t)
+                (bar.texts if staff.base == self.top_base else bar.others[-1].texts).append(t)
         events.sort(key=lambda e: e.x)
         found = self.voices(bar, events)
         for voice in found:
@@ -1234,14 +1250,7 @@ class Decoder:
 
     def _curves(self, bars: list[Bar], sys: list[float], curves: list[pymupdf.Rect]) -> None:
         seen: list[tuple[float, float, float]] = []
-        all_ev = [
-            (ev, bar)
-            for bar in bars
-            for voices in (bar.voices, bar.voices2)
-            for voice in voices
-            for ev in voice
-            if ev.heads
-        ]
+        all_ev = [(ev, bar) for bar in bars for voice in all_voices(bar) for ev in voice if ev.heads]
         unique = []
         for r in curves:
             key = (r.x0, r.x1, r.y0)
@@ -1302,7 +1311,7 @@ class Decoder:
 
     def _apply_pitch(self, bars: list[Bar]) -> None:
         for bar in bars:
-            for voices in (bar.voices, bar.voices2):
+            for voices in (bar.voices, *(staff.voices for staff in bar.others)):
                 self._alter_voices(voices)
         flat = [ev for bar in self.bars for voice in bar.voices[:1] for ev in voice if ev.heads]
         _carry_ties(flat)
@@ -1412,7 +1421,7 @@ class Decoder:
         bar = next((b for b in bars if first.x < b.right - 2), bars[-1])
         runs = _runs(group)
         t = Text(first.x, first.y, runs, first.y < base - 8, size=first.size * 0.9)
-        _attach(bar.texts if base == sys[0] else bar.texts2, t, first, runs)
+        _attach(bar.texts if base == sys[0] else bar.others[sys.index(base) - 1].texts, t, first, runs)
 
     @staticmethod
     def tempo_value(spans: list[Span]) -> float:

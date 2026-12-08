@@ -11,7 +11,7 @@ import pytest
 from test_audio import folded_readings, readings
 
 from muse import inverse, layout, musicxml, navigate, piano, port, song, verify
-from muse.model import Bar, Chord, Event, Head, Score, Text
+from muse.model import Bar, Chord, Event, Head, Score, Staff, StaffName, Text
 from muse.scorefile import FileBar
 
 
@@ -197,9 +197,11 @@ def test_piano_audio_names_vocals_and_keeps_their_staff(audio_source: pathlib.Pa
     score = song.decode(audio_source)
     vocal = score.bars[1]
     vocal.texts.append(Text(0.0, 0.0, [("Verse: Sing", False, False)], above=True))
-    vocal.texts2.append(Text(0.0, 0.0, [("Keys", False, False)], above=True))
-    vocal.voices2 = copy.deepcopy(score.bars[0].voices)
-    score.has_second_staff = True
+    for bar in score.bars:
+        bar.others = [Staff()]
+    vocal.others[0].texts.append(Text(0.0, 0.0, [("Keys", False, False)], above=True))
+    vocal.others[0].voices = copy.deepcopy(score.bars[0].voices)
+    score.others = [StaffName()]
     original = copy.deepcopy(vocal.voices)
     parts = piano.reduce(score)
     assert [(part.name, part.first, part.last) for part in parts] == [
@@ -208,8 +210,8 @@ def test_piano_audio_names_vocals_and_keeps_their_staff(audio_source: pathlib.Pa
         ("outro", 3, 3),
     ]
     assert vocal.voices == original
-    assert not vocal.voices2
-    assert not score.has_second_staff
+    assert not vocal.others
+    assert not score.others
     assert vocal.voices[0][0].lyric is not None
 
 
