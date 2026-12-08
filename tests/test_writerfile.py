@@ -15,7 +15,10 @@ def measure(notes: str) -> str:
     )
 
 
-WHOLE = "<note><pitch><step>{step}</step><octave>4</octave></pitch><duration>4</duration><voice>1</voice><type>whole</type></note>"
+WHOLE = (
+    "<note><pitch><step>{step}</step><octave>4</octave></pitch>"
+    "<duration>4</duration><voice>1</voice><type>whole</type></note>"
+)
 
 
 def test_a_second_part_of_1_staff_reads_as_the_second_staff() -> None:
