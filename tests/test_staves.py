@@ -74,6 +74,21 @@ def test_a_third_staff_controls_note_checks_and_piano_selection() -> None:
     assert score.others == []
 
 
+def test_a_piano_cue_on_the_third_staff_picks_it_while_every_staff_sounds() -> None:
+    score = score_of(3)
+    bar = score.bars[0]
+    bar.others[1].texts = [Text(0.0, 0.0, [("Piano", True, False)], above=True)]
+    assert piano.staff_of([bar]) == 3
+
+
+def test_the_only_sounding_staff_is_picked_when_it_is_the_third() -> None:
+    score = score_of(3)
+    bar = score.bars[0]
+    bar.voices = []
+    bar.others[0].voices = []
+    assert piano.staff_of([bar]) == 3
+
+
 def test_an_idle_third_staff_lifts_only_its_own_cues() -> None:
     score = score_of(4)
     bar = score.bars[0]
