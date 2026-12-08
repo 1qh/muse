@@ -189,6 +189,33 @@ def event_of(note: ET.Element, divisions: int, onset: Fraction, beams: list[int]
     return event
 
 
+DEGREE_SIGNS = {-2: "bb", -1: "b", 0: "", 1: "#", 2: "##"}
+DEGREE_WORDS = {"add": "add", "alter": "", "subtract": "no"}
+
+
+def degrees_of(harmony: ET.Element) -> str:
+    """Spell a chord's degrees as the writer printed them after its kind.
+
+    An added 11th reads `add11`, a flat 5th `b5`, an omitted 3rd `no3`; MuseScore exports the kind's text without them.
+
+    Returns:
+        The degrees' spelling, empty for a chord with none.
+
+    Raises:
+        WriterFileError: a degree names no value or an unknown type.
+
+    """
+    spelled = ""
+    for degree in harmony.iter("degree"):
+        value, kind = degree.findtext("degree-value"), (degree.findtext("degree-type") or "").strip()
+        if value is None or not value.strip() or kind not in DEGREE_WORDS:
+            msg = f"a chord degree with value {value!r} and type {kind!r}, which the reader does not know"
+            raise WriterFileError(msg)
+        sign = DEGREE_SIGNS[number(degree, "degree-alter")] if kind != "subtract" else ""
+        spelled += DEGREE_WORDS[kind] + sign + value.strip()
+    return spelled
+
+
 def chord_of(harmony: ET.Element, onset: Fraction) -> TimedChord:
     """Read 1 chord symbol at its onset, its kind as the writer spelled it.
 
@@ -214,7 +241,7 @@ def chord_of(harmony: ET.Element, onset: Fraction) -> TimedChord:
     if not spelled and value not in KIND_VALUES:
         msg = f"a chord at beat {onset} has the kind {value!r}, which the reader does not know"
         raise WriterFileError(msg)
-    written = text if text is not None and spelled else KIND_VALUES[value]
+    written = (text if text is not None and spelled else KIND_VALUES[value]) + degrees_of(harmony)
     bass = harmony.find("bass")
     return TimedChord(
         float(onset) * UNIT,

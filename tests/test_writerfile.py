@@ -59,6 +59,29 @@ def test_an_instrument_change_reads_its_instrument_and_0_based_program() -> None
     assert (change.name, change.musicxml_id, change.program) == ("Violin", "strings.violin", 40)
 
 
+def test_a_chord_keeps_its_degrees_as_the_writer_printed_them() -> None:
+    def chord(degrees: str) -> str:
+        return writerfile.chord_of(
+            ET.fromstring(
+                "<harmony><root><root-step>A</root-step></root><kind text='m9'>minor-ninth</kind>"
+                + degrees
+                + "</harmony>",
+            ),
+            Fraction(0),
+        ).kind
+
+    def degree(value: int, alter: int, kind: str) -> str:
+        return (
+            f"<degree><degree-value>{value}</degree-value><degree-alter>{alter}</degree-alter>"
+            f"<degree-type>{kind}</degree-type></degree>"
+        )
+
+    assert chord(degree(11, 0, "add")) == "m9add11"
+    assert chord(degree(5, -1, "alter")) == "m9b5"
+    assert chord(degree(3, 0, "subtract")) == "m9no3"
+    assert chord("") == "m9"
+
+
 def test_an_instrument_change_to_an_unlisted_instrument_is_refused() -> None:
     bar = measure("<sound><instrument-change id='P1-I9'/></sound>" + WHOLE.format(step="C"))
     root = ET.fromstring(f"<score-partwise><part id='P1'>{bar}</part></score-partwise>")
