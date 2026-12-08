@@ -8,11 +8,13 @@ import operator
 import os
 import pathlib
 import re
+from fractions import Fraction
 
 import pymupdf
 
 from muse import audio, bravura, leland, orchestral, symbolfont, writerfile
-from muse.model import Orchestra, Score, UnknownEncodingError, is_jump
+from muse.audio import TimedChord
+from muse.model import Bar, Orchestra, Score, UnknownEncodingError, is_jump
 from muse.smufl import PRIVATE_USE
 
 MAJOR = {
@@ -238,28 +240,52 @@ def orchestra_of(path: pathlib.Path) -> Orchestra:
     return found
 
 
-SIGNS_FILE = "signs.json"
+CORRECTIONS_FILE = "corrections.json"
 UNPRINTED_SIGNS = frozenset({"coda", "fine"})
 
 
-def add_unprinted_signs(path: pathlib.Path, score: Score) -> None:
-    """Set the signs the owner confirmed the writer meant and never printed, from the source folder's signs file.
+def _unprinted_sign(bar: Bar, entry: dict[str, object], where: str) -> None:
+    sign = str(entry["sign"])
+    if sign not in UNPRINTED_SIGNS:
+        msg = f"{where}: the sign {sign!r} is none the model carries unprinted"
+        raise SongRefusedError(msg)
+    setattr(bar, sign, True)
+    bar.unprinted.add(sign)
+
+
+def _chord_onset(bar: Bar, entry: dict[str, object], where: str) -> None:
+    index, onset = int(str(entry["index"])), Fraction(str(entry["onset"]))
+    if not 0 <= index < len(bar.chords) or not 0 <= onset < bar.length:
+        msg = f"{where}: chord {index} of {len(bar.chords)} to onset {onset} in a bar of {bar.length}"
+        raise SongRefusedError(msg)
+    chord = bar.chords[index]
+    if not isinstance(chord, TimedChord):
+        msg = f"{where}: chord {index} carries no onset to move"
+        raise SongRefusedError(msg)
+    chord.onset, chord.x = onset, float(onset) * writerfile.UNIT
+    bar.chords.sort(key=lambda item: item.x)
+
+
+CORRECTIONS = {"sign": _unprinted_sign, "chord-onset": _chord_onset}
+
+
+def apply_corrections(path: pathlib.Path, score: Score) -> None:
+    """Correct the writer's slips listed in the source folder's corrections file, each by its kind.
 
     Raises:
-        SongRefusedError: an entry names a bar the score lacks or a sign the model cannot carry.
+        SongRefusedError: an entry names a bar the score lacks or a kind no correction carries.
 
     """
-    signs = path.parent / SIGNS_FILE
-    if not signs.exists():
+    listed = path.parent / CORRECTIONS_FILE
+    if not listed.exists():
         return
-    for entry in json.loads(signs.read_text(encoding="utf-8")).get(path.stem, []):
-        number, sign = int(entry["bar"]), str(entry["sign"])
-        if sign not in UNPRINTED_SIGNS or not 1 <= number <= len(score.bars):
-            msg = f"{signs}: {path.stem} asks for {sign!r} at bar {number}, of {len(score.bars)} bars"
+    for entry in json.loads(listed.read_text(encoding="utf-8")).get(path.stem, []):
+        number, kind = int(entry["bar"]), str(entry["kind"])
+        where = f"{listed}: {path.stem} bar {number}"
+        if kind not in CORRECTIONS or not 1 <= number <= len(score.bars):
+            msg = f"{where}: a {kind!r} correction, of {len(score.bars)} bars"
             raise SongRefusedError(msg)
-        bar = score.bars[number - 1]
-        setattr(bar, sign, True)
-        bar.unprinted.add(sign)
+        CORRECTIONS[kind](score.bars[number - 1], entry, where)
 
 
 def settle_jump_ends(score: Score) -> None:
@@ -287,7 +313,7 @@ def decode(path: pathlib.Path) -> Score:
     score.minor = None if found is None else found[2] == "m"
     for bar in score.bars:
         bar.source_line = bar.new_system
-    add_unprinted_signs(path, score)
+    apply_corrections(path, score)
     settle_jump_ends(score)
     return score
 

@@ -1,10 +1,15 @@
 """Read a writer's own MuseScore file from its MusicXML export into the score model."""
 
+import json
+import pathlib
 import xml.etree.ElementTree as ET
+from fractions import Fraction
 
 import pytest
 
-from muse import writerfile
+from muse import song, writerfile
+from muse.audio import TimedChord
+from muse.model import Bar, Score
 
 
 def measure(notes: str) -> str:
@@ -39,6 +44,21 @@ def test_a_third_part_is_refused_by_name() -> None:
     parts = "".join(f"<part id='P{n}'>{measure(WHOLE.format(step='C'))}</part>" for n in (1, 2, 3))
     with pytest.raises(writerfile.WriterFileError, match="3 parts"):
         writerfile.read(ET.fromstring(f"<score-partwise>{parts}</score-partwise>"), "fixture")
+
+
+def test_corrections_move_a_mistyped_chord_and_add_an_unprinted_fine(tmp_path: pathlib.Path) -> None:
+    source = tmp_path / "Song-Am.mscz"
+    entries = [
+        {"bar": 1, "kind": "chord-onset", "index": 1, "onset": "1", "evidence": "a missed Space"},
+        {"bar": 1, "kind": "sign", "sign": "fine", "evidence": "the recording ends here"},
+    ]
+    (tmp_path / song.CORRECTIONS_FILE).write_text(json.dumps({"Song-Am": entries}), encoding="utf-8")
+    chords = [TimedChord(0.0, "D", 1, "m", None, 0, Fraction(0)), TimedChord(0.0, "D", 1, "sus", None, 0, Fraction(0))]
+    bar = Bar(1, 0, 0.0, 400.0, Fraction(4), chords=list(chords))
+    song.apply_corrections(source, Score([bar], [], []))
+    assert [chord.onset for chord in chords] == [Fraction(0), Fraction(1)]
+    assert bar.fine
+    assert bar.unprinted == {"fine"}
 
 
 def test_a_bare_ampersand_is_escaped_and_every_entity_kept() -> None:
