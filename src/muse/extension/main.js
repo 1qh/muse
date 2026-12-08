@@ -256,6 +256,8 @@ var MARGIN = 0.1  // spaces past the clear gap a fit aims for: the gate holds th
 
 var TRIED = {}  // per bar tick, the last stretch set and the shortfall it left
 
+var LED = {}  // per crowded segment tick, the shortfall it showed when it last took leading space: a pair whose lead closed nothing is left
+
 function widen(short) {
     // each bar's next stretch from its own measured response of shortfall to stretch: chords inside a bar sit at shares of it, so a wider bar closes their gap by only a part of what it grew
     var perLine = {}  // bars per line: a bar alone on its line already spans it, so a wider stretch moves nothing and only runs away
@@ -266,6 +268,9 @@ function widen(short) {
     for (var i = 0; i < short.length; i++) {
         var m = short[i].measure
         if (short[i].segment) {  // a crowded pair inside 1 bar: the later chord's segment takes the lack as leading space
+            var prior = LED[short[i].segment.tick]
+            if (prior !== undefined && prior - short[i].lack <= 1e-3) continue
+            LED[short[i].segment.tick] = short[i].lack
             short[i].segment.leadingSpace = short[i].segment.leadingSpace + short[i].lack
             var held = led[tickOf(m)] || { measure: m, lack: 0 }
             held.lack += short[i].lack
@@ -277,6 +282,7 @@ function widen(short) {
         var s = m.userStretch
         var lack = short[i].lack
         var before = TRIED[tickOf(m)]
+        if (before && s - before.stretch > 1e-6 && before.lack - lack <= 1e-3) continue  // the last stretch closed nothing: more only runs away
         var next = s * (w + lack) / w
         if (before && s - before.stretch > 1e-6 && before.lack - lack > 1e-3) {
             next = s + lack * (s - before.stretch) / (before.lack - lack)  // stretch that closes the rest at the rate just measured
@@ -302,6 +308,8 @@ function inner(measure) {
     return measure.bbox.width - (opening(measure) - measure.pagePos.x)
 }
 
+var EVENED = {}  // per empty bar tick, its inner width when it was last stretched to its line's widest
+
 function even() {
     // a line's empty bars widened to its widest empty bar
     var lines = {}
@@ -319,7 +327,9 @@ function even() {
         for (var j = 0; j < lines[k].length; j++) widest = Math.max(widest, inner(lines[k][j]))
         for (var n = 0; n < lines[k].length; n++) {
             var m = lines[k][n]
-            if (widest - inner(m) > 0.1) { m.userStretch = m.userStretch * widest / inner(m); moved += 1 }
+            var was = EVENED[tickOf(m)]
+            if (was !== undefined && inner(m) - was <= 0.01) continue  // the last stretch widened nothing: more only runs away
+            if (widest - inner(m) > 0.1) { EVENED[tickOf(m)] = inner(m); m.userStretch = m.userStretch * widest / inner(m); moved += 1 }
         }
     }
     curScore.endCmd()
