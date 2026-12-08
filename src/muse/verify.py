@@ -1,4 +1,7 @@
-"""Check a finished song against its source decode, through MuseScore's own export of the final file."""
+"""Check a finished song against its source decode, through MuseScore's own export of the final file.
+
+usage: python -m muse.verify <sources> <sheets> <work>
+"""
 
 from __future__ import annotations
 
@@ -454,10 +457,11 @@ def check(src: pathlib.Path, out: pathlib.Path, work: pathlib.Path) -> list[str]
 
 
 def main() -> None:
+    args = launch.arguments(3, "python -m muse.verify <sources> <sheets> <work>", 3)
     launch.ignore_terminal_stops()
     launch.require_private()
     launch.require_mscore()
-    src_dir, out, work = map(pathlib.Path, sys.argv[1:4])
+    src_dir, out, work = map(pathlib.Path, args[:3])
     total = 0
     for src in sources(src_dir):
         for p in check(src, out, work):

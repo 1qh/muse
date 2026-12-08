@@ -17,6 +17,7 @@ import re
 import shutil
 import signal
 import subprocess
+import sys
 import tempfile
 import threading
 import time
@@ -38,6 +39,23 @@ MSCORE_TEMP_LOCK = threading.Lock()
 TOOL_ANSWER_SECONDS = 60
 TOOL_SUCCESS_EXIT = 0
 TERMINAL_STOPS = (signal.SIGTTOU, signal.SIGTTIN)
+
+
+def arguments(least: int, usage: str, most: int | None = None) -> list[str]:
+    """Refuse an argument count outside the command's bounds.
+
+    Returns:
+        Arguments without the executable name.
+
+    Raises:
+        SystemExit: The argument count requires a usage message and status 2.
+
+    """
+    args = sys.argv[1:]
+    if len(args) < least or (most is not None and len(args) > most):
+        sys.stderr.write(f"usage: {usage}\n")
+        raise SystemExit(2)
+    return args
 
 
 def ignore_terminal_stops() -> None:

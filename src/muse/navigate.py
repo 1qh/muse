@@ -1,4 +1,7 @@
-"""Compare MuseScore's unrolled playing order with the order the source's signs imply."""
+"""Compare MuseScore's unrolled playing order with the order the source's signs imply.
+
+usage: python -m muse.navigate <sources> <sheets> <work>
+"""
 
 from __future__ import annotations
 
@@ -103,9 +106,10 @@ def check(src: pathlib.Path, out: pathlib.Path, work: pathlib.Path) -> tuple[int
 
 
 def main() -> None:
+    args = launch.arguments(3, "python -m muse.navigate <sources> <sheets> <work>", 3)
     launch.ignore_terminal_stops()
     launch.require_mscore()
-    src_dir, out, work = map(pathlib.Path, sys.argv[1:4])
+    src_dir, out, work = map(pathlib.Path, args[:3])
     bad = 0
     for src in sources(src_dir):
         implied, played, problems = check(src, out, work)

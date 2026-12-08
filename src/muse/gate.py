@@ -1,4 +1,7 @@
-"""The 1 command a finished set must pass: run every check over every song and state every failure at once."""
+"""The 1 command a finished set must pass: run every check over every song and state every failure at once.
+
+usage: python -m muse.gate <source folders> <sheets folder> <work folder> [song names]
+"""
 
 from __future__ import annotations
 
@@ -617,27 +620,26 @@ def verdicts(
     return found
 
 
-SOURCES_ARGUMENT_COUNT = 4
+def require_gate_tools(found: list[pathlib.Path] | None) -> None:
+    """Refuse a gate run missing a tool its songs need; unnamed songs mean any kind may run, so every kind's tools."""
+    required: list[tuple[str, str | None]] = []
+    if found is None or any(src.suffix != ".audio" for src in found):
+        required.append(("homr", homr_command()))
+    required.append(("pdftotext", toolpath.which("pdftotext")))
+    if found is None or any(src.suffix == ".audio" for src in found):
+        required.append(("audiocheck", audiocheck_command()))
+    launch.require_tools(*required)
 
 
 def main() -> None:
+    args = launch.arguments(3, "python -m muse.gate <source folders> <sheets folder> <work folder> [song names]")
     launch.ignore_terminal_stops()
     launch.require_private()
     launch.require_mscore()
-    wanted = sys.argv[4:]
-    found = (
-        [src for src in sources(pathlib.Path(sys.argv[1])) if not wanted or src.stem.rsplit("-", 1)[0] in wanted]
-        if len(sys.argv) >= SOURCES_ARGUMENT_COUNT
-        else [pathlib.Path("source.pdf")]
-    )
-    required: list[tuple[str, str | None]] = []
-    if any(src.suffix != ".audio" for src in found):
-        required.append(("homr", homr_command()))
-    required.append(("pdftotext", toolpath.which("pdftotext")))
-    if any(src.suffix == ".audio" for src in found):
-        required.append(("audiocheck", audiocheck_command()))
-    launch.require_tools(*required)
-    src_dir, out, work = map(pathlib.Path, sys.argv[1:4])
+    wanted = args[3:]
+    found = [src for src in sources(pathlib.Path(args[0])) if not wanted or src.stem.rsplit("-", 1)[0] in wanted]
+    require_gate_tools(found)
+    src_dir, out, work = map(pathlib.Path, args[:3])
     work.mkdir(parents=True, exist_ok=True)
     total = 0
     trouble = folder_problems(out, [song_of(src) for src in sources(src_dir)])

@@ -23,7 +23,6 @@ if TYPE_CHECKING:
     from muse.song import Song
 
 PRACTICE_STALL_SECONDS = 300
-ARGC = 5
 SILENT_DB = -60.0
 AUDIO_SECONDS_PER_VIDEO = 600
 MEAN_VOLUME = re.compile(rb"mean_volume:\s*(-?\d+(?:\.\d+)?|-inf)\s+dB")
@@ -142,15 +141,13 @@ def entries(song: Song, work: pathlib.Path, videos: pathlib.Path) -> list[dict[s
 
 def main() -> None:
     """Write 1 job for every named song and run it once through the app's practice view mode."""
+    args = launch.arguments(4, "python -m muse.practice <sources joined with :> <work> <videos> <song>...")
     launch.ignore_terminal_stops()
     launch.require_private()
     launch.require_mscore()
-    if len(sys.argv) < ARGC:
-        sys.stderr.write("usage: python -m muse.practice <sources joined with :> <work> <videos> <song>...\n")
-        sys.exit(2)
-    folders = [pathlib.Path(f) for f in sys.argv[1].split(":")]
-    work, videos = pathlib.Path(sys.argv[2]), pathlib.Path(sys.argv[3])
-    names = sys.argv[4:]
+    folders = [pathlib.Path(f) for f in args[0].split(":")]
+    work, videos = pathlib.Path(args[1]), pathlib.Path(args[2])
+    names = args[3:]
     videos.mkdir(parents=True, exist_ok=True)
     made = [one for name in names for one in entries(song_of(find_source(folders, name)), work, videos)]
     app = launch.mscore_command()

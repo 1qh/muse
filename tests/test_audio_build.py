@@ -115,7 +115,7 @@ def test_tools_follow_selected_source_kinds(suffixes: tuple[str, ...], monkeypat
     monkeypatch.setattr(build.toolpath, "which", which)
     monkeypatch.setenv("MUSE_HOMR", "/tools/homr")
     monkeypatch.setenv("MUSE_AUDIOCHECK", "/custom/check")
-    build._require_gate_tools([pathlib.Path(f"Tune-C{suffix}") for suffix in suffixes])
+    gate.require_gate_tools([pathlib.Path(f"Tune-C{suffix}") for suffix in suffixes])
     assert ("pdftotext", "/tools/pdftotext") in needed
     assert ("homr" in dict(needed)) == (".pdf" in suffixes)
     assert ("audiocheck" in dict(needed)) == (".audio" in suffixes)

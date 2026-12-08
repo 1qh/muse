@@ -1,4 +1,7 @@
-"""Print each bar's reading and flags with its PDF or audio provenance."""
+"""Print each bar's reading and flags with its PDF or audio provenance.
+
+usage: python -m muse.report <source>
+"""
 
 from __future__ import annotations
 
@@ -53,8 +56,9 @@ def lines(src: pathlib.Path) -> list[str]:
 
 def main() -> None:
     """Print the reading of the supplied PDF or audio folder."""
+    args = launch.arguments(1, "python -m muse.report <source>", 1)
     launch.ignore_terminal_stops()
-    sys.stdout.write("\n".join(lines(pathlib.Path(sys.argv[1]))) + "\n")
+    sys.stdout.write("\n".join(lines(pathlib.Path(args[0]))) + "\n")
 
 
 if __name__ == "__main__":

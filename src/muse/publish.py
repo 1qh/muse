@@ -1,4 +1,7 @@
-"""The only way sheets reach their repo: pass the gate, push, then purge replaced binaries."""
+"""The only way sheets reach their repo: pass the gate, push, then purge replaced binaries.
+
+usage: python -m muse.publish <sources> <sheets> <work> [song names]
+"""
 
 from __future__ import annotations
 
@@ -198,6 +201,7 @@ def purge(out: pathlib.Path, run: Runner = sh) -> None:
 
 
 def main() -> None:
+    args = launch.arguments(3, "python -m muse.publish <sources> <sheets> <work> [song names]")
     launch.ignore_terminal_stops()
     launch.require_private()
     launch.require_mscore()
@@ -207,9 +211,9 @@ def main() -> None:
         ("homr", gate.homr_command()),
         ("pdftotext", toolpath.which("pdftotext")),
     )
-    src, out, work = map(pathlib.Path, sys.argv[1:4])
+    src, out, work = map(pathlib.Path, args[:3])
     try:
-        blocked = publish(Places(src, out, work), names=tuple(sys.argv[4:]))
+        blocked = publish(Places(src, out, work), names=tuple(args[3:]))
     except RefusedError as error:
         raise SystemExit(str(error)) from error
     for song, failures in blocked.items():

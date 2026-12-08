@@ -601,3 +601,23 @@ def test_verdicts_print_every_failure_a_song_has(
     printed = capsys.readouterr().out
     assert found["Song"] == ["missing Song/Song-C.pdf"]
     assert "  FAIL: missing Song/Song-C.pdf\n" in printed
+
+
+@pytest.mark.parametrize(
+    ("found", "wanted"),
+    [
+        (None, ["homr", "pdftotext", "audiocheck"]),
+        ([pathlib.Path("Song-C.pdf")], ["homr", "pdftotext"]),
+        ([pathlib.Path("Song-C.audio")], ["pdftotext", "audiocheck"]),
+    ],
+)
+def test_gate_tools_cover_every_kind_when_no_song_is_named(
+    monkeypatch: pytest.MonkeyPatch,
+    found: list[pathlib.Path] | None,
+    wanted: list[str],
+) -> None:
+    """Unnamed songs may be of any kind, so every kind's tool is required; named songs require their own kinds'."""
+    asked: list[str] = []
+    monkeypatch.setattr(gate.launch, "require_tools", lambda *tools: asked.extend(name for name, _ in tools))
+    gate.require_gate_tools(found)
+    assert asked == wanted

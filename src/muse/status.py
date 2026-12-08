@@ -1,4 +1,7 @@
-"""Published state per song, read from the sheets repo's HEAD and the build records, never recalled."""
+"""Published state per song, read from the sheets repo's HEAD and the build records, never recalled.
+
+usage: python -m muse.status <sources> <sheets>
+"""
 
 from __future__ import annotations
 
@@ -50,10 +53,10 @@ def blob(out: pathlib.Path, name: str) -> bytes | None:
 
 
 def main() -> None:
+    src_dirs, out = map(pathlib.Path, launch.arguments(2, "python -m muse.status <sources> <sheets>", 2))
     launch.ignore_terminal_stops()
     launch.require_private()
     launch.require_tools(("git", toolpath.which("git")))
-    src_dirs, out = pathlib.Path(sys.argv[1]), pathlib.Path(sys.argv[2])
     current = stale = missing = 0
     for src in sources(src_dirs):
         if src.suffix == ".audio" and gate.audiocheck_command() is None:

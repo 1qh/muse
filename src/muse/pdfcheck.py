@@ -1,4 +1,7 @@
-"""Refuse a page number, header or footer in a finished PDF, read from word positions."""
+"""Refuse a page number, header or footer in a finished PDF, read from word positions.
+
+usage: python -m muse.pdfcheck <sheets>
+"""
 
 from __future__ import annotations
 
@@ -758,9 +761,10 @@ def all_problems(path: pathlib.Path, title: str) -> list[str]:
 
 
 def main() -> None:
+    args = launch.arguments(1, "python -m muse.pdfcheck <sheets>", 1)
     launch.ignore_terminal_stops()
     bad = 0
-    for path in sorted(pathlib.Path(sys.argv[1]).glob("*.pdf")):
+    for path in sorted(pathlib.Path(args[0]).glob("*.pdf")):
         found = text_problems(path)
         sys.stdout.write(f"{path.name} margin words {found}\n")
         bad += len(found)

@@ -1,4 +1,8 @@
-"""Build every out-of-date file of each song: the calculated layout per sheet, the build record, the report."""
+"""Build every out-of-date file of each song: the calculated layout per sheet, the build record, the report.
+
+usage: python -m muse.build <sources> <sheets> <work> [song names] [--publish]
+usage: python -m muse.build --song <source> <stage> <work> [gated-from]
+"""
 
 from __future__ import annotations
 
@@ -34,7 +38,6 @@ Decision = buildcache.Decision
 
 Sheet = tuple[str, dict[str, buildcache.CacheRecord], dict[str, object], list[str]]
 CHILD_REQUIRED_ARGS = 3
-CHILD_ARGUMENT_OFFSET = 2
 
 
 def _source_name(src: pathlib.Path) -> str:
@@ -541,16 +544,6 @@ def child_main(src: pathlib.Path, stage: pathlib.Path, work: pathlib.Path, gated
         raise SystemExit(CHILD_MACHINE_FAULT_EXIT) from error
 
 
-def _require_gate_tools(sources: list[pathlib.Path]) -> None:
-    needed: list[tuple[str, str | None]] = []
-    if any(src.suffix != ".audio" for src in sources):
-        needed.append(("homr", gate.homr_command()))
-    needed.append(("pdftotext", toolpath.which("pdftotext")))
-    if any(src.suffix == ".audio" for src in sources):
-        needed.append(("audiocheck", gate.audiocheck_command()))
-    launch.require_tools(*needed)
-
-
 def _require_tools(*, publishing: bool, sources: list[pathlib.Path] | None = None) -> None:
     launch.require_mscore()
     if not publishing:
@@ -559,7 +552,7 @@ def _require_tools(*, publishing: bool, sources: list[pathlib.Path] | None = Non
         ("git", toolpath.which("git")),
         ("git-filter-repo", toolpath.which("git-filter-repo")),
     )
-    _require_gate_tools(sources if sources is not None else [pathlib.Path("source.pdf")])
+    gate.require_gate_tools(sources)
 
 
 def _say(line: str) -> None:
@@ -697,22 +690,31 @@ def _named_sources(folders: pathlib.Path, wanted: list[str]) -> list[pathlib.Pat
 
 
 def main() -> None:
+    args = launch.arguments(1, "python -m muse.build <sources> <sheets> <work> [song names] [--publish]")
+    child_mode = args[:1] == [CHILD_FLAG]
+    if child_mode:
+        args = launch.arguments(4, "python -m muse.build --song <source> <stage> <work> [gated-from]", 5)
+    else:
+        args = launch.arguments(
+            CHILD_REQUIRED_ARGS + args.count("--publish"),
+            "python -m muse.build <sources> <sheets> <work> [song names] [--publish]",
+        )
     launch.ignore_terminal_stops()
     launch.require_private()
-    publishing = "--publish" in sys.argv[1:]
-    child_mode = sys.argv[1:2] == [CHILD_FLAG]
-    args = [arg for arg in sys.argv[1:] if arg != "--publish"]
+    publishing = "--publish" in args
+    if not child_mode:
+        args = [arg for arg in args if arg != "--publish"]
     selected = (
         _named_sources(pathlib.Path(args[0]), args[3:])
         if publishing and not child_mode and len(args) >= CHILD_REQUIRED_ARGS
         else None
     )
     _require_tools(publishing=publishing and not child_mode, sources=selected)
-    if child_mode and len(sys.argv[CHILD_ARGUMENT_OFFSET:]) > CHILD_REQUIRED_ARGS:
-        _require_gate_tools([pathlib.Path(sys.argv[CHILD_ARGUMENT_OFFSET])])
+    if child_mode and len(args[1:]) > CHILD_REQUIRED_ARGS:
+        gate.require_gate_tools([pathlib.Path(args[1])])
     faulthandler.register(signal.SIGUSR1, all_threads=True)
-    if sys.argv[1:2] == [CHILD_FLAG]:
-        child_main(*map(pathlib.Path, sys.argv[2:6]))
+    if child_mode:
+        child_main(*map(pathlib.Path, args[1:]))
         return
     port.require_font()
     launch.require_serve()
