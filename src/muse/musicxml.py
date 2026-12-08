@@ -527,6 +527,16 @@ def _wedge_stops(bar: Bar, voice: list[Event], j: int, wedge_events: list[tuple[
     ]
 
 
+def _forward(length: Fraction, voice: int) -> str:
+    """Write a MusicXML forward of `length` quarters in `voice`: time that voice holds with no note written.
+
+    Returns:
+        The element.
+
+    """
+    return f"<forward><duration>{int(length * DIV)}</duration><voice>{voice}</voice></forward>"
+
+
 def _voices_xml(bar: Bar, part: int, voices: list[list[Event]], time: tuple[int, int] | None) -> list[str]:
     out = []
     bar_texts = list(bar.texts if part == 1 else bar.others[part - 2].texts)
@@ -534,19 +544,27 @@ def _voices_xml(bar: Bar, part: int, voices: list[list[Event]], time: tuple[int,
         set_beam_states(voice)
     chords = chord_onsets(bar, bar.time or time) if part == 1 else []
     wedge_events = bar.wedges if part == 1 else []
+    span = Fraction(0)
     for i, voice in enumerate(voices):
         if i:
-            out.append(
-                f"<backup><duration>{int(sum((e.length for e in voices[i - 1]), Fraction(0)) * DIV)}</duration></backup>",
-            )
+            out.append(f"<backup><duration>{int(span * DIV)}</duration></backup>")
+        position = Fraction(0)
         for j, ev in enumerate(voice):
+            if ev.onset > position:
+                out.append(_forward(ev.onset - position, i + 1))
+                position = ev.onset
             if i == 0:
                 out.extend(_texts_before(voice, j, bar_texts))
                 out.extend(_harmonies_at(voice, j, chords))
                 out.extend(_wedge_starts(bar, voice, j, wedge_events))
             out.append(note_xml(ev, i + 1))
+            position += ev.length
             if i == 0:
                 out.extend(_wedge_stops(bar, voice, j, wedge_events))
+        if i and position < bar.length:
+            out.append(_forward(bar.length - position, i + 1))
+            position = bar.length
+        span = position
     return out
 
 

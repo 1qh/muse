@@ -830,6 +830,29 @@ def test_the_verifier_opens_a_lone_chord_unless_it_prints_over_an_event_in_the_s
     assert verify.chord_beat_problems(tmp_path, saved) == ["bar 1: chords on ['0'], due on ['2']"]
 
 
+def test_a_late_second_voice_is_written_at_its_onset() -> None:
+    """A voice 2 quarter on beat 3 is written after a 2-quarter forward and filled by a 1-quarter forward, in voice 2."""
+    whole = Event(0.0, [Head(0.0, 0.0, "C", 4)], Fraction(4))
+    late = Event(0.0, [Head(0.0, 0.0, "E", 4)], Fraction(1), onset=Fraction(2))
+    bar = Bar(1, 0, 0.0, 100.0, Fraction(4), voices=[[whole], [late]])
+    written = ET.fromstring(musicxml.measure(bar, 1, Score([bar], [], [])))
+    steps = [
+        (child.tag, child.findtext("duration"), child.findtext("voice"))
+        for child in written
+        if child.tag in {"note", "backup", "forward"}
+    ]
+    whole_duration = written.find("note/duration")
+    assert whole_duration is not None
+    quarter = int(whole_duration.text or 0) // 4
+    assert steps == [
+        ("note", str(4 * quarter), "1"),
+        ("backup", str(4 * quarter), None),
+        ("forward", str(2 * quarter), "2"),
+        ("note", str(quarter), "2"),
+        ("forward", str(quarter), "2"),
+    ]
+
+
 def test_a_second_voice_with_gaps_fills_its_bar_through_forwards() -> None:
     """A voice 2 note with the rest of the bar as a <forward> of that voice fills the bar; a short voice does not."""
 
