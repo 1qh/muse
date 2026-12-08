@@ -294,6 +294,25 @@ def test_a_cue_on_a_lines_last_bar_ends_inside_the_margin(tmp_path: pathlib.Path
     assert pdfcheck.text_collisions(pdf) == []
 
 
+def test_a_hint_under_a_lines_last_bar_ends_inside_the_margin(tmp_path: pathlib.Path) -> None:
+    hint = Text(90.0, 30.0, [("những đêm ko ngủ và còn hơn thế nữa", False, True)], above=False, size=10.0)
+    bars = [
+        resting(1, [chord("C")]),
+        resting(2, [chord("A", "m")]),
+        resting(3, [chord("F")]),
+        resting(4, [chord("G")], [hint]),
+    ]
+    score_path = imported(tmp_path, bars, {1, 5})
+    pdf = score_path.with_suffix(".pdf")
+
+    def rendered() -> pathlib.Path:
+        BATCHER.render(score_path, [pdf, pdf.with_suffix(".mpos")], None)
+        return pdf
+
+    layout.seat_inked(score_path, rendered, lambda _probe: True)
+    assert pdfcheck.past_margin(pdf) == []
+
+
 def test_the_clef_and_signatures_opening_a_line_never_lift_its_chords(tmp_path: pathlib.Path) -> None:
     layout.install_extension()
     bars = [

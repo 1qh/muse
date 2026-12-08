@@ -445,6 +445,15 @@ function main() {
     raiseText(all)
 }
 
+function withinLine(item, ends) {
+    // a text on a line's last bar that runs past the margin moves left to end inside the line's end, above or below the staff
+    if (ends[item.key] === undefined || item.x1 <= ends[item.key] - TEXT_SLACK) return
+    var back = item.x1 - (ends[item.key] - TEXT_SLACK)
+    item.text.offsetX = item.text.offsetX - back
+    item.x0 -= back
+    item.x1 -= back
+}
+
 function textKey(segment, t, n) {
     // a text's identity across runs of the extension: its segment's tick, its kind and its place among the segment's annotations
     return segment.tick + ":" + t.type + ":" + n
@@ -490,14 +499,16 @@ function raiseText(all) {
         signBar = signBar.nextMeasure
     }
     var texts = []
+    var below = []  // texts under the staff: no chord row there and MuseScore stacks them, but the margin binds them too
     var segment = curScore.firstSegment()
     while (segment) {
         var notes = segment.annotations
         for (var n = 0; n < notes.length; n++) {
             var t = notes[n]
             if (t.type === Element.HARMONY || t.type === Element.FERMATA || !t.bbox || t.track !== 0) continue
-            if (t.pagePos.y + t.bbox.y >= segment.parent.pagePos.y) continue  // below the staff: no chord row there, and MuseScore stacks those itself
-            texts.push({ text: t, id: textKey(segment, t, n), key: lineKey(segment.parent), x0: t.pagePos.x + t.bbox.x, x1: t.pagePos.x + t.bbox.x + t.bbox.width, top: t.pagePos.y + t.bbox.y, height: t.bbox.height })
+            var entry = { text: t, id: textKey(segment, t, n), key: lineKey(segment.parent), x0: t.pagePos.x + t.bbox.x, x1: t.pagePos.x + t.bbox.x + t.bbox.width, top: t.pagePos.y + t.bbox.y, height: t.bbox.height }
+            if (t.pagePos.y + t.bbox.y >= segment.parent.pagePos.y) below.push(entry)
+            else texts.push(entry)
         }
         segment = segment.next
     }
@@ -510,17 +521,13 @@ function raiseText(all) {
         bar = bar.nextMeasure
     }
     curScore.startCmd()
+    for (var b2 = 0; b2 < below.length; b2++) withinLine(below[b2], ends)
     for (var k = 0; k < texts.length; k++) {
         var item = texts[k]
         var row = placed[item.key] || []
         var ceiling = 1e9
         for (var r = 0; r < row.length; r++) if (row[r].x0 - TEXT_SLACK < item.x1 && item.x0 < row[r].x1 + TEXT_SLACK) ceiling = Math.min(ceiling, row[r].top)
-        if (ends[item.key] !== undefined && item.x1 > ends[item.key] - TEXT_SLACK) {  // a cue on a line's last bar runs past the margin: it ends inside the line's end instead
-            var back = item.x1 - (ends[item.key] - TEXT_SLACK)
-            item.text.offsetX = item.text.offsetX - back
-            item.x0 -= back
-            item.x1 -= back
-        }
+        withinLine(item, ends)
         var top = item.top
         if (ceiling < 1e9 && item.top + item.height > ceiling - GAP - TEXT_SLACK) {
             var rise = item.top + item.height - (ceiling - GAP - TEXT_SLACK)

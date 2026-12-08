@@ -766,3 +766,31 @@ def test_sizes_finish_side_by_side_only_when_1_song_has_the_cores(monkeypatch: p
     assert layout.finished_at_once() == 3
     monkeypatch.setattr(layout.launch, "slots", lambda: 6)
     assert layout.finished_at_once() == 2
+
+
+@dataclass
+class _ReasonSheet:
+    """A sheet as overflow_reasons reads it: its planned line starts and its score."""
+
+    score: Score
+    planned: list[int]
+
+    def starts(self) -> list[int]:
+        return self.planned
+
+
+def test_an_overflow_refusal_names_a_wrapped_line_a_merged_line_and_each_crowding(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    score = Score([Bar(n, 0, 0.0, 100.0, Fraction(4)) for n in range(1, 9)], [], [])
+    monkeypatch.setattr(port, "system_starts", lambda _probe: [1, 3, 5, 7])
+    monkeypatch.setattr(port, "rows", lambda _score: [[1, 2, 3, 4], [5, 6, 7, 8]])
+    monkeypatch.setattr(layout, "merged_rows", lambda _score, _probe: {5})
+    monkeypatch.setattr(port, "crowded_reasons", lambda _probe: ["past the margin: ngủ"])
+    sheet = cast("layout.Sheet", _ReasonSheet(score, [1, 5]))
+    assert layout.overflow_reasons(sheet, pathlib.Path("probe.pdf")) == [
+        "MuseScore wrapped the line from bar 1",
+        "MuseScore wrapped the line from bar 5",
+        "chords print merged on the line from bar 5",
+        "past the margin: ngủ",
+    ]

@@ -591,6 +591,23 @@ def choose(found: list[Candidate], variant: str) -> list[float]:
     return order
 
 
+def overflow_reasons(sheet: Sheet, probe: pathlib.Path) -> list[str]:
+    """Name every cause that makes a line overflow: a line MuseScore wrapped, chords printed merged, and each crowding.
+
+    Returns:
+        Each cause in words, the line it is on named by its first bar.
+
+    """
+    extra = set(port.system_starts(probe)) - set(sheet.starts())
+    wrapped = [
+        f"MuseScore wrapped the line from bar {row[0]}"
+        for row in port.rows(sheet.score)
+        if any(row[0] < bar <= row[-1] for bar in extra)
+    ]
+    merged = [f"chords print merged on the line from bar {first}" for first in sorted(merged_rows(sheet.score, probe))]
+    return wrapped + merged + port.crowded_reasons(probe)
+
+
 def overflowing(sheet: Sheet, probe: pathlib.Path, *, seated: bool) -> set[int]:
     """0-based bars of every line the render wrapped, and once seated, every line still crowded.
 
@@ -618,7 +635,7 @@ def overflowing(sheet: Sheet, probe: pathlib.Path, *, seated: bool) -> set[int]:
     if _tracing() and bad:
         sys.stdout.write(
             f"{sheet.name} {sheet.size}: wrapped lines {wrapped}, crowded lines {sorted(crowded)}, seated {seated}, "
-            f"why {port.crowded_reasons(probe)[:6]}\n",
+            f"why {overflow_reasons(sheet, probe)[:6]}\n",
         )
         sys.stdout.flush()
     return bad
@@ -1041,7 +1058,7 @@ def finish_at(
         if grown is None:
             msg = (
                 f"{sheet.name} at {size}: bars {sorted(b + 1 for b in bad)} overflow and no plan can move them: "
-                f"{port.crowded_reasons(probe)[:3]}"
+                f"{overflow_reasons(sheet, probe)[:3]}"
             )
             raise port.DoesNotFitError(
                 msg,
