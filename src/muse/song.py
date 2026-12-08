@@ -106,7 +106,7 @@ WRITER_FILE = ".mscz"
 
 
 def printed(path: pathlib.Path) -> pathlib.Path:
-    """The PDF a song prints as: the source itself, or for a writer's own file the PDF beside it.
+    """Find the PDF a song prints as: the source itself, or for a writer's own file the PDF beside it.
 
     Returns:
         The printed PDF.

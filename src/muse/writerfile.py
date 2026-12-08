@@ -5,6 +5,7 @@ Each bar keeps its own coordinate, as an audio song's does: an event, a chord or
 
 from __future__ import annotations
 
+import dataclasses
 import pathlib
 import tempfile
 import xml.etree.ElementTree as ET
@@ -145,8 +146,9 @@ def event_of(note: ET.Element, divisions: int, onset: Fraction, beams: list[int]
         event.trill = notations.find("ornaments/trill-mark") is not None
         event.marks = [mark.tag for mark in notations.iter() if mark.tag in {"staccato", "tenuto", "arpeggiate"}]
     lyric = note.find("lyric")
-    if lyric is not None and lyric.findtext("text"):
-        event.lyric = Lyric(lyric.findtext("text") or "", lyric.findtext("syllabic") or "single")
+    sung = None if lyric is None else lyric.findtext("text")
+    if lyric is not None and sung is not None and sung.strip():
+        event.lyric = Lyric(sung, lyric.findtext("syllabic") or "single")
     return event
 
 
@@ -171,10 +173,11 @@ def chord_of(harmony: ET.Element, onset: Fraction) -> TimedChord:
         raise WriterFileError(msg)
     text = kind.get("text")
     value = (kind.text or "").strip()
-    if not text and value not in KIND_VALUES:
+    spelled = text is not None and len(text) > 0
+    if not spelled and value not in KIND_VALUES:
         msg = f"a chord at beat {onset} has the kind {value!r}, which the reader does not know"
         raise WriterFileError(msg)
-    written = text or KIND_VALUES[value]
+    written = text if text is not None and spelled else KIND_VALUES[value]
     bass = harmony.find("bass")
     return TimedChord(
         float(onset) * UNIT,
@@ -187,28 +190,35 @@ def chord_of(harmony: ET.Element, onset: Fraction) -> TimedChord:
     )
 
 
+JUMP_SOUNDS = ("dalsegno", "dacapo", "tocoda", "fine")
+
+
+def sound_into(sound: ET.Element, bar: Bar) -> None:
+    """Read a direction's sound into its bar: a segno by its label, a coda, a jump by its target, Fine, a tempo."""
+    if (label := sound.get("segno")) is not None:
+        bar.segno, bar.segno_label = True, label
+    bar.coda |= sound.get("coda") is not None
+    bar.to_coda |= sound.get("tocoda") is not None
+    if (target := sound.get("dalsegno")) is not None:
+        bar.dal_segno, bar.jump_to = True, target
+    if sound.get("dacapo") is not None:
+        bar.da_capo, bar.jump_to = True, "start"
+    bar.fine |= sound.get("fine") is not None
+    if (tempo := sound.get("tempo")) is not None:
+        bar.tempo = ("", float(tempo))
+
+
 def direction_into(direction: ET.Element, bar: Bar, onset: Fraction) -> None:
     """Read 1 direction into its bar: a jump or sign by its sound, a tempo, a rehearsal mark, or words as a text."""
     sound = direction.find("sound")
-    jump = sound is not None and any(sound.get(k) is not None for k in ("dalsegno", "dacapo", "tocoda", "fine"))
+    jump = sound is not None and any(sound.get(k) is not None for k in JUMP_SOUNDS)
     if sound is not None:
-        if (label := sound.get("segno")) is not None:
-            bar.segno, bar.segno_label = True, label
-        if sound.get("coda") is not None:
-            bar.coda = True
-        if sound.get("tocoda") is not None:
-            bar.to_coda = True
-        if (target := sound.get("dalsegno")) is not None:
-            bar.dal_segno, bar.jump_to = True, target
-        if sound.get("dacapo") is not None:
-            bar.da_capo, bar.jump_to = True, "start"
-        if sound.get("fine") is not None:
-            bar.fine = True
-        if (tempo := sound.get("tempo")) is not None:
-            bar.tempo = ("", float(tempo))
+        sound_into(sound, bar)
     for kind in direction.findall("direction-type"):
-        if (mark := kind.find("rehearsal")) is not None and mark.text:
-            bar.rehearsal.append(mark.text.strip())
+        mark = kind.find("rehearsal")
+        label = None if mark is None else mark.text
+        if label is not None and label.strip():
+            bar.rehearsal.append(label.strip())
         if kind.find("segno") is not None:
             bar.segno = True
         if kind.find("coda") is not None:
@@ -238,6 +248,85 @@ def barline_into(barline: ET.Element, bar: Bar) -> None:
         bar.double = True
 
 
+@dataclasses.dataclass
+class Reading:
+    """What carries from 1 measure to the next: the divisions per quarter, the bar length, whether a 2nd staff exists."""
+
+    divisions: int = 1
+    length: Fraction = dataclasses.field(default_factory=lambda: Fraction(4))
+    second: bool = False
+
+
+@dataclasses.dataclass
+class Measure:
+    """1 measure being read: its bar, its events per staff and voice, its beams and its time cursor."""
+
+    bar: Bar
+    voices: dict[tuple[str, str], list[Event]] = dataclasses.field(default_factory=dict)
+    beams: list[int] = dataclasses.field(default_factory=list)
+    position: Fraction = dataclasses.field(default_factory=Fraction)
+    last_onset: Fraction = dataclasses.field(default_factory=Fraction)
+
+
+def attributes_into(node: ET.Element, measure: Measure, reading: Reading) -> None:
+    """Read divisions, key and time; a time change sets this bar's length and every later bar's."""
+    reading.divisions = number(node, "divisions", reading.divisions)
+    if (key := node.find("key")) is not None:
+        measure.bar.key = number(key, "fifths")
+    if (time := node.find("time")) is not None:
+        beats, beat_type = number(time, "beats", 4), number(time, "beat-type", 4)
+        reading.length = Fraction(4 * beats, beat_type)
+        measure.bar.time, measure.bar.length = (beats, beat_type), reading.length
+
+
+def note_into(node: ET.Element, measure: Measure, reading: Reading) -> None:
+    """Read 1 note into its staff and voice: a chord note joins the event before it, any other advances the cursor."""
+    staff, voice = node.findtext("staff") or "1", node.findtext("voice") or "1"
+    reading.second |= staff != "1"
+    chord = node.find("chord") is not None
+    onset = measure.last_onset if chord else measure.position
+    event = event_of(node, reading.divisions, onset, measure.beams)
+    held = measure.voices.setdefault((staff, voice), [])
+    if chord and held:
+        held[-1].heads += event.heads
+        return
+    held.append(event)
+    measure.last_onset = onset
+    if node.find("grace") is None:
+        measure.position = onset + Fraction(number(node, "duration"), reading.divisions)
+
+
+def measure_of(node: ET.Element, at: int, reading: Reading) -> Bar:
+    """Read 1 measure into its bar.
+
+    Returns:
+        The bar.
+
+    """
+    measure = Measure(Bar(at, 0, 0.0, 0.0, reading.length))
+    bar = measure.bar
+    for child in node:
+        if child.tag == "attributes":
+            attributes_into(child, measure, reading)
+        elif child.tag == "print":
+            bar.new_system |= child.get("new-system") == "yes"
+        elif child.tag in {"backup", "forward"}:
+            step = Fraction(number(child, "duration"), reading.divisions)
+            measure.position += step if child.tag == "forward" else -step
+        elif child.tag == "harmony":
+            bar.chords.append(chord_of(child, measure.position))
+        elif child.tag == "direction":
+            direction_into(child, bar, measure.position)
+        elif child.tag == "barline":
+            barline_into(child, bar)
+        elif child.tag == "note":
+            note_into(child, measure, reading)
+    bar.right = float(bar.length) * UNIT
+    bar.voices = [events for (staff, _), events in sorted(measure.voices.items()) if staff == "1"]
+    bar.voices2 = [events for (staff, _), events in sorted(measure.voices.items()) if staff != "1"]
+    return bar
+
+
 def read(root: ET.Element, name: str) -> Score:
     """Build the score model from a writer's file exported to MusicXML: 1 part, its 1st staff and any 2nd.
 
@@ -245,66 +334,21 @@ def read(root: ET.Element, name: str) -> Score:
         The score.
 
     Raises:
-        WriterFileError: the file holds more than 1 part.
+        WriterFileError: the file holds other than 1 part, or no bar.
 
     """
     parts = root.findall("part")
     if len(parts) != 1:
         msg = f"{name}: {len(parts)} parts; a lead sheet reads 1 part of 1 or 2 staves"
         raise WriterFileError(msg)
-    bars: list[Bar] = []
-    flags: list[Issue] = []
-    divisions, length = 1, Fraction(4)
-    second = False
-    for at, measure in enumerate(parts[0].findall("measure"), 1):
-        bar = Bar(at, 0, 0.0, 0.0, length)
-        voices: dict[tuple[str, str], list[Event]] = {}
-        beams: list[int] = []
-        position = Fraction(0)
-        last_onset = Fraction(0)
-        for node in measure:
-            if node.tag == "attributes":
-                divisions = number(node, "divisions", divisions)
-                if (key := node.find("key")) is not None:
-                    bar.key = number(key, "fifths")
-                if (time := node.find("time")) is not None:
-                    beats, beat_type = number(time, "beats", 4), number(time, "beat-type", 4)
-                    bar.time, length = (beats, beat_type), Fraction(4 * beats, beat_type)
-                    bar.length = length
-            elif node.tag == "print" and node.get("new-system") == "yes":
-                bar.new_system = True
-            elif node.tag == "backup":
-                position -= Fraction(number(node, "duration"), divisions)
-            elif node.tag == "forward":
-                position += Fraction(number(node, "duration"), divisions)
-            elif node.tag == "harmony":
-                bar.chords.append(chord_of(node, position))
-            elif node.tag == "direction":
-                direction_into(node, bar, position)
-            elif node.tag == "barline":
-                barline_into(node, bar)
-            elif node.tag == "note":
-                staff, voice = node.findtext("staff") or "1", node.findtext("voice") or "1"
-                second |= staff != "1"
-                onset = last_onset if node.find("chord") is not None else position
-                event = event_of(node, divisions, onset, beams)
-                held = voices.setdefault((staff, voice), [])
-                if node.find("chord") is not None and held:
-                    held[-1].heads += event.heads
-                else:
-                    held.append(event)
-                    last_onset = onset
-                    if node.find("grace") is None:
-                        position = onset + Fraction(number(node, "duration"), divisions)
-        bar.right = float(bar.length) * UNIT
-        bar.voices = [events for (staff, _), events in sorted(voices.items()) if staff == "1"]
-        bar.voices2 = [events for (staff, _), events in sorted(voices.items()) if staff != "1"]
-        bars.append(bar)
+    reading = Reading()
+    bars = [measure_of(node, at, reading) for at, node in enumerate(parts[0].findall("measure"), 1)]
     if not bars:
         msg = f"{name}: no bars"
         raise WriterFileError(msg)
     bars[-1].final = True
-    return Score(bars, [], flags, second)
+    flags: list[Issue] = []
+    return Score(bars, [], flags, reading.second)
 
 
 def decode(path: pathlib.Path) -> Score:

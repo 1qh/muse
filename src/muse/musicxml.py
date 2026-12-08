@@ -535,7 +535,7 @@ def _voices_xml(bar: Bar, part: int, voices: list[list[Event]], time: tuple[int,
 
 
 def implied_end(score: Score) -> str | None:
-    """The end a jump with no printed one takes: the coda when the score has a To Coda, else Fine when it has one.
+    """Find the end a jump with no printed one takes: the coda when the score has a To Coda, else Fine when it has one.
 
     Returns:
         The implied end, or none for a jump that plays to the score's end.
