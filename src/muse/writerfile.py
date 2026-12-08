@@ -15,21 +15,13 @@ from muse import launch
 from muse.audio import TimedChord
 from muse.leland import CHORD_KIND
 from muse.model import Bar, Event, Head, Issue, Lyric, Score, Text
+from muse.musicxml import SHAPES, TYPES
 
 EXPORT_SECONDS = 120
 UNIT = 100
 TEXT_SIZE = 10.0
-TYPES = {
-    "breve": Fraction(8),
-    "whole": Fraction(4),
-    "half": Fraction(2),
-    "quarter": Fraction(1),
-    "eighth": Fraction(1, 2),
-    "16th": Fraction(1, 4),
-    "32nd": Fraction(1, 8),
-    "64th": Fraction(1, 16),
-}
-SHAPES = {
+NOTE_TYPES = {name: length for length, name in TYPES.items()}
+SMUFL_SHAPES = {
     "noteheadDiamondBlackOld": "filleddiamond",
     "noteheadDiamondHalfOld": "diamond",
     "noteheadXHalf": "x",
@@ -37,7 +29,7 @@ SHAPES = {
     "noteheadTriangleDownBlack": "triangledown",
     "noteheadTriangleDownHalf": "triangledown",
 }
-NOTEHEADS = {"x": "x", "diamond": "diamond", "inverted triangle": "triangledown", "circle-x": "circlex"}
+NOTEHEADS = {written: shape for shape, written in SHAPES.items() if shape != "filleddiamond"}
 BAR_STYLES = {"light-heavy": "final", "light-light": "double"}
 KIND_VALUES = {
     "major": "",
@@ -108,7 +100,7 @@ def head_of(note: ET.Element, x: float) -> Head | None:
         return None
     shape = "normal"
     if (notehead := note.find("notehead")) is not None:
-        shape = SHAPES.get(notehead.get("smufl") or "", NOTEHEADS.get(notehead.text or "", "normal"))
+        shape = SMUFL_SHAPES.get(notehead.get("smufl") or "", NOTEHEADS.get(notehead.text or "", "normal"))
     ties = {tie.get("type") for tie in note.findall("tie")}
     return Head(x, 0.0, step, octave, None, shape, tie_start="start" in ties, tie_stop="stop" in ties, alter=alter)
 
@@ -123,7 +115,7 @@ def event_of(note: ET.Element, divisions: int, onset: Fraction, beams: list[int]
     x = float(onset) * UNIT
     head = head_of(note, x)
     dots = len(note.findall("dot"))
-    kind = TYPES.get(note.findtext("type") or "", Fraction(0))
+    kind = NOTE_TYPES.get(note.findtext("type") or "", Fraction(0))
     nominal = kind * (2 - Fraction(1, 2**dots)) if kind else Fraction(number(note, "duration"), divisions)
     grace = note.find("grace") is not None
     event = Event(x, [head] if head else [], nominal, dots, note.findtext("stem"), grace=grace, onset=onset)

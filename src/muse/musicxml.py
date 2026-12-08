@@ -18,14 +18,22 @@ if TYPE_CHECKING:
 DIV = 48
 EXACT_OVER_NOTE = 3.5
 TYPES = {
+    Fraction(8): "breve",
     Fraction(4): "whole",
     Fraction(2): "half",
     Fraction(1): "quarter",
     Fraction(1, 2): "eighth",
     Fraction(1, 4): "16th",
     Fraction(1, 8): "32nd",
+    Fraction(1, 16): "64th",
 }
-SHAPES = {"x": "x", "diamond": "diamond", "filleddiamond": "diamond", "circlex": "circle-x"}
+SHAPES = {
+    "x": "x",
+    "diamond": "diamond",
+    "filleddiamond": "diamond",
+    "circlex": "circle-x",
+    "triangledown": "inverted triangle",
+}
 COMPOUND_BEAT_TYPE = 8
 SNAP_TO_NOTE_REACH = 12
 FEWEST_POINTS_TO_SNAP = 2
