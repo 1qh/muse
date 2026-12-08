@@ -8,7 +8,7 @@ from fractions import Fraction
 
 import pytest
 
-from muse import musicxml, song, writerfile
+from muse import build, musicxml, song, writerfile
 from muse.audio import TimedChord
 from muse.model import Bar, Score, StaffName
 
@@ -57,6 +57,12 @@ def test_an_instrument_change_reads_its_instrument_and_0_based_program() -> None
     )
     (change,) = writerfile.read(root, "fixture").bars[0].instrument_changes
     assert (change.name, change.musicxml_id, change.program) == ("Violin", "strings.violin", 40)
+
+
+def test_a_named_song_without_a_source_is_refused(tmp_path: pathlib.Path) -> None:
+    (tmp_path / "BanLong-Fm.pdf").write_bytes(b"%PDF-1.4")
+    with pytest.raises(SystemExit, match="BanLong-Fm"):
+        build._named_sources(tmp_path, ["BanLong-Fm"])
 
 
 def test_a_chord_keeps_its_degrees_as_the_writer_printed_them() -> None:

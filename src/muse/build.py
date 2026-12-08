@@ -684,8 +684,16 @@ def _named_sources(folders: pathlib.Path, wanted: list[str]) -> list[pathlib.Pat
     Returns:
         The sources whose song names were asked for, all of them when none were.
 
+    Raises:
+        SystemExit: a song asked for has no source, so the run would build nothing it was asked to.
+
     """
-    return [src for src in song_sources(folders) if not wanted or _source_name(src) in wanted]
+    sources = song_sources(folders)
+    unknown = sorted(set(wanted) - {_source_name(src) for src in sources})
+    if unknown:
+        msg = f"no source for {unknown} in {folders}; song names carry no key, such as BanLong"
+        raise SystemExit(msg)
+    return [src for src in sources if not wanted or _source_name(src) in wanted]
 
 
 def main() -> None:
