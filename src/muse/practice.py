@@ -123,25 +123,21 @@ def final_score(work: pathlib.Path, name: str, variant: str, size: float) -> pat
 
 
 def entries(song: Song, work: pathlib.Path, videos: pathlib.Path) -> list[dict[str, object]]:
-    """Build 1 song's job entries: its favourite key, and its original key too when the favourite is transposed.
+    """Build 1 song's job entry: its favourite key alone.
 
     Returns:
         The job entries, each naming its score, its video and any transpose options.
 
     """
     variant, size = status.favourite_size(song.name)
-    built: list[dict[str, object]] = [
-        {"in": str(final_score(work, song.name, variant, size)), "out": str(videos / f"{song.name}-{song.tone}.mp4")},
-    ]
+    built: dict[str, object] = {
+        "in": str(final_score(work, song.name, variant, size)),
+        "out": str(videos / f"{song.name}-{song.tone}.mp4"),
+    }
     options = port.transpose_options(song) if variant == "tone" else None
     if options:
-        built[0]["transpose"] = options
-        original = status.chosen_size(song.name, "original")
-        built.append({
-            "in": str(final_score(work, song.name, "original", original)),
-            "out": str(videos / f"{song.name}-{song.source_key}.mp4"),
-        })
-    return built
+        built["transpose"] = options
+    return [built]
 
 
 def main() -> None:

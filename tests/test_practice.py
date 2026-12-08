@@ -43,11 +43,11 @@ def sizes(favourite: str) -> tuple[object, object]:
     return favourite_size, chosen_size
 
 
-def test_a_transposed_song_gets_its_favourite_key_and_its_original_key(
+def test_a_transposed_song_gets_its_favourite_key_alone(
     monkeypatch: pytest.MonkeyPatch,
     tmp_path: pathlib.Path,
 ) -> None:
-    """A tone sheet is moved by the song's own options, and the original sheet goes as written beside it."""
+    """A tone sheet is moved by the song's own options, and no original-key video is made beside it."""
     favourite_size, chosen_size = sizes("tone")
     monkeypatch.setattr(status, "favourite_size", favourite_size)
     monkeypatch.setattr(status, "chosen_size", chosen_size)
@@ -56,16 +56,12 @@ def test_a_transposed_song_gets_its_favourite_key_and_its_original_key(
     tone.write_bytes(b"")
     original.write_bytes(b"")
     made = practice.entries(song("down"), tmp_path, tmp_path / "videos")
-    assert [entry["in"] for entry in made] == [str(tone), str(original)]
-    assert [entry["out"] for entry in made] == [
-        str(tmp_path / "videos" / "Song-G.mp4"),
-        str(tmp_path / "videos" / "Song-A.mp4"),
-    ]
+    assert [entry["in"] for entry in made] == [str(tone)]
+    assert [entry["out"] for entry in made] == [str(tmp_path / "videos" / "Song-G.mp4")]
     transpose = made[0]["transpose"]
     assert isinstance(transpose, dict)
     assert transpose["targetKey"] == G_FIFTHS
     assert transpose["direction"] == "down"
-    assert "transpose" not in made[1]
 
 
 def test_a_song_already_in_its_favourite_key_gets_1_video(
