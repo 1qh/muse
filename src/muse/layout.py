@@ -52,6 +52,7 @@ class SourceOptions(TypedDict, total=False):
 
 
 LINE_SHARE = 0.93
+WIDE_BAR_SHARE = 0.6
 WIDE_PAGE = 200.0
 STALL_ROUNDS = 6
 BALANCE_ROUNDS = 3
@@ -443,6 +444,8 @@ def plan(score: Score, widths: list[float], room: float, variant: str | None = N
 
     """
     cap = room * LINE_SHARE
+    wide = {index for index, bar_width in enumerate(widths) if bar_width >= WIDE_BAR_SHARE * cap}
+    score.wide_bars = {index + 1 for index in wide}
     tied = [port.tied_out(bar) for bar in score.bars]
     empty = [not piano.has_notes(bar) for bar in score.bars]
     chorded = [bool(bar.chords) or bar.source_line for bar in score.bars]
@@ -486,7 +489,7 @@ def plan(score: Score, widths: list[float], room: float, variant: str | None = N
                     block[begin:end],
                     opens_block=begin == 0,
                     ends_block=end == count,
-                    lone_allowed=count == 1,
+                    lone_allowed=count == 1 or (end - begin == 1 and block[begin] in wide),
                 )
                 option = (before[0] + breaks, before[1] + 1, before[2] + cost, begin)
                 current = best.get(end)
@@ -552,7 +555,7 @@ def candidate(
             "fill": port.page_fill(probe),
             "good": good,
             "lines": len(lines),
-            "lone": bool(piano.lone_lines(wanted, len(sheet.score.bars))),
+            "lone": bool(piano.lone_lines(wanted, len(sheet.score.bars), sheet.score.wide_bars)),
         }
 
 

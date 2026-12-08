@@ -7,7 +7,7 @@ from typing import TypedDict, Unpack
 
 import pytest
 
-from muse import gate, musicxml, piano, port, scorefile, verify
+from muse import gate, layout, musicxml, piano, port, scorefile, verify
 from muse.model import Bar, Chord, Event, Head, Score, Staff, StaffName, Text
 from muse.song import Song
 
@@ -764,9 +764,23 @@ def test_a_band_cue_sharing_the_lyric_text_survives_the_word_limit() -> None:
 
 
 def test_a_lone_line_is_found_and_only_it() -> None:
-    assert piano.lone_lines([1, 9, 10, 14], 17) == [9]
-    assert piano.lone_lines([1, 9], 9) == [9]
-    assert piano.lone_lines([1, 5], 8) == []
+    assert piano.lone_lines([1, 9, 10, 14], 17, set()) == [9]
+    assert piano.lone_lines([1, 9], 9, set()) == [9]
+    assert piano.lone_lines([1, 5], 8, set()) == []
+
+
+def test_a_wide_bar_alone_on_its_line_is_no_lone_line() -> None:
+    assert piano.lone_lines([1, 2, 5], 8, {1}) == []
+    assert piano.lone_lines([1, 2, 5], 8, {3}) == [1]
+
+
+def test_the_plan_lets_a_wide_bar_stand_alone_and_records_it() -> None:
+    score = Score([Bar(n, 0, 0.0, 0.0, Fraction(4)) for n in range(1, 6)], [], [])
+    widths = [70.0, 70.0, 20.0, 20.0, 20.0]
+    starts = layout.plan(score, widths, 100.0)
+    assert score.wide_bars == {1, 2}
+    assert sorted(starts) == [1, 2, 3]
+    assert not piano.lone_lines(sorted(starts), 5, score.wide_bars)
 
 
 LONE_EARLY_X = 120.0

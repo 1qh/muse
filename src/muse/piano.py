@@ -205,16 +205,17 @@ def by_mark(score: Score, number: int) -> bool:
     return bool(score.bars[number - 1].rehearsal) or bool(score.bars[number - 1].coda)
 
 
-def lone_lines(starts: list[int], total: int) -> list[int]:
-    """Lines holding 1 bar, by bar number.
+def lone_lines(starts: list[int], total: int, wide: set[int]) -> list[int]:
+    """Lines holding 1 bar, by bar number; a wide bar alone on its line fills it and is no lone bar.
 
     Returns:
-        The first bar number of each line holding 1 bar.
+        The first bar number of each line holding 1 bar that is not wide.
 
     """
     if len(starts) < MIN_LINES:
         return []
-    return [first for first, stop in zip(starts, [*starts[1:], total + 1], strict=True) if stop - first == 1]
+    ends = [*starts[1:], total + 1]
+    return [first for first, stop in zip(starts, ends, strict=True) if stop - first == 1 and first not in wide]
 
 
 def voices_sound(voices: list[list[Event]]) -> bool:

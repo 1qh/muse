@@ -232,6 +232,7 @@ class Score:
     others: list[StaffName] = dataclasses.field(default_factory=list)
     clef_octave: int = 0
     minor: bool | None = None
+    wide_bars: set[int] = dataclasses.field(default_factory=set)
 
 
 def settle_staves(score: Score) -> None:

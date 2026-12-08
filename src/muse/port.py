@@ -31,6 +31,7 @@ PAGE_SLACK = 0.05
 PAGE_FILL = mode.pick(0.85, 0.0)
 MAX_WORKERS = 10
 SIZE_STEP = 0.05
+WIDE_BARS_TAG = "museWideBars"
 SIGN_CLEARANCE = 3.0
 TARGET_HOLD = '<autoplace>0</autoplace><offset x="1" y="-3"/>'
 SIGN_STEP = -6
@@ -771,6 +772,9 @@ def edited(source: pathlib.Path, target: pathlib.Path, spatium: float, distance:
                             count=1,
                         )
             text = "".join(pieces)
+            text = re.sub(rf'\s*<metaTag name="{WIDE_BARS_TAG}">[^<]*</metaTag>', "", text)
+            wide = ",".join(str(number) for number in sorted(score.wide_bars))
+            text = text.replace("<Score>", f'<Score>\n    <metaTag name="{WIDE_BARS_TAG}">{wide}</metaTag>', 1)
         items[name] = text.encode("utf-8")
     fresh = target.with_name(target.stem + "-edit.mscz")
     with zipfile.ZipFile(fresh, "w", zipfile.ZIP_DEFLATED) as new:
@@ -811,10 +815,22 @@ def tie_findings(starts: list[int], tied: list[bool]) -> tuple[list[str], list[s
     return failures, reported
 
 
-def line_findings(score: Score, opening: set[int], bare: set[int]) -> list[str]:
+def wide_bars_of(text: str) -> set[int]:
+    """Read the wide bars a plan recorded in a score file's text.
+
+    Returns:
+        The 1-based wide bars; none when the file records none.
+
+    """
+    found = re.search(rf'<metaTag name="{WIDE_BARS_TAG}">([^<]*)</metaTag>', text)
+    return {int(number) for number in found.group(1).split(",") if number} if found else set()
+
+
+def line_findings(score: Score, opening: set[int], bare: set[int], wide: set[int]) -> list[str]:
     """Judge the line rules, 1 home for the layout and the gate.
 
-    Opening holds the bars that start a line, bare those of them printed without a chord.
+    Opening holds the bars that start a line, bare those of them printed without a chord, wide those the plan measured
+    at a wide share of a line, which may stand alone.
 
     Returns:
         The line rule findings.
@@ -825,7 +841,7 @@ def line_findings(score: Score, opening: set[int], bare: set[int]) -> list[str]:
     labels = {bar.number for bar in score.bars if piano.label_of(bar)}
     after_mark = {bar + 1 for bar in opening & marks if bar > 1}
     sourced = {bar.number for bar in score.bars if bar.source_line}
-    lone = [f"bar {first}: lone bar on a line" for first in piano.lone_lines(sorted(opening), len(score.bars))]
+    lone = [f"bar {first}: lone bar on a line" for first in piano.lone_lines(sorted(opening), len(score.bars), wide)]
     return (
         [f"bar {bar}: line starts without its chord" for bar in sorted(bare - marks - sourced)]
         + [f"bar {bar}: lyric label inside a line" for bar in sorted(labels - opening - tied_in - after_mark)]
@@ -843,7 +859,7 @@ def chord_starts(score_path: pathlib.Path, score: Score) -> list[str]:
     text = chordseat.score_text(score_path)[1]
     bare = set(chordseat.chordless_starts(text))
     opening = {numbers[0] for numbers in chordseat.bar_rows(text) if numbers}
-    return line_findings(score, opening, bare)
+    return line_findings(score, opening, bare, wide_bars_of(text))
 
 
 def line_rule_reasons(score: Score, _variant: str = TONE) -> list[str]:
@@ -855,7 +871,10 @@ def line_rule_reasons(score: Score, _variant: str = TONE) -> list[str]:
     """
     firsts = {row[0] for row in rows(score)}
     bare = {n for n in firsts if not score.bars[n - 1].chords}
-    return line_findings(score, firsts, bare) + tie_findings(sorted(firsts), [tied_out(bar) for bar in score.bars])[0]
+    return (
+        line_findings(score, firsts, bare, score.wide_bars)
+        + tie_findings(sorted(firsts), [tied_out(bar) for bar in score.bars])[0]
+    )
 
 
 def line_rule_breaks(score: Score, variant: str = TONE) -> list[int]:
