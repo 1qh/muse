@@ -22,7 +22,12 @@ def bars(count: int) -> list[Bar]:
         ({"da_capo": True, "jump_to": "start", "jump_until": None}, "start", "", ""),
     ],
 )
-def test_every_jump_round_trips_to_its_own_element(change: dict[str, object], target: str, until: str, continue_at: str) -> None:
+def test_every_jump_round_trips_to_its_own_element(
+    change: dict[str, object],
+    target: str,
+    until: str,
+    continue_at: str,
+) -> None:
     bar = bars(1)[0]
     for name, value in change.items():
         setattr(bar, name, value)
@@ -45,7 +50,8 @@ def test_an_unprinted_sign_stays_hidden_when_it_becomes_an_element() -> None:
     text = f"<Measure><voice>{hidden}<Chord/></voice></Measure>"
     rewritten = jumps.rewrite(text, {}, jumps.sign_marker)
     assert "<Marker><visible>0</visible>" in rewritten
-    shown = jumps.rewrite("<Measure><voice><StaffText><text>Fine</text></StaffText></voice></Measure>", {}, jumps.sign_marker)
+    plain = "<Measure><voice><StaffText><text>Fine</text></StaffText></voice></Measure>"
+    shown = jumps.rewrite(plain, {}, jumps.sign_marker)
     assert "<Marker><style>" in shown
 
 

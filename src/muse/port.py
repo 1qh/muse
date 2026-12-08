@@ -509,12 +509,14 @@ def styled(
 def boxed_sign(element: str) -> str:
     """1 Marker or Jump as its sign alone in its colored box; the jump it performs is untouched.
 
+    Fine and D.C. point at no sign, so they stay the sheet's own words, unboxed.
+
     Returns:
         The element as its sign alone in its colored box.
 
     """
     if "<label>fine</label>" in element or "<jumpTo>start</jumpTo>" in element:
-        return element  # Fine and D.C. point at no sign: they print as the sheet's own words
+        return element
     kind = "segno" if element.startswith("<Jump") or "<label>segno" in element else "coda"
     bare = re.sub(r"<offset[^>]*/>", "", element)
     bare = re.sub(r"<text>.*?</text>", f"<text><sym>{kind}</sym></text>", bare, flags=re.DOTALL)

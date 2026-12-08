@@ -465,7 +465,8 @@ def _opening_directions(bar: Bar) -> list[str]:
     if bar.coda:
         hidden = ' print-object="no"' if "coda" in bar.unprinted else ""
         out.append(
-            f'<direction placement="above"><direction-type><coda{hidden}/></direction-type><sound coda="coda"/></direction>',
+            f'<direction placement="above"><direction-type><coda{hidden}/></direction-type>'
+            '<sound coda="coda"/></direction>',
         )
     return out
 
@@ -534,7 +535,9 @@ def _voices_xml(bar: Bar, part: int, voices: list[list[Event]], time: tuple[int,
 
 
 def jump_word_of(bar: Bar) -> str:
-    """Spell a bar's jump as the word the import keeps and `jumps.jump_word` reads back: D.S. or D.C., the segno's number, the end.
+    """Spell a bar's jump as the word the import keeps and `jumps.jump_word` reads back.
+
+    D.S. or D.C., then the segno's number, then the end.
 
     Returns:
         The jump word.
