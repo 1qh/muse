@@ -137,9 +137,6 @@ class Bar:
     clefs: list[tuple[int, Fraction, Clef]] = dataclasses.field(default_factory=list)
 
 
-JUMP_ENDS = frozenset({"coda", "fine"})
-
-
 def is_jump(bar: Bar) -> bool:
     """Tell a bar ending in a jump back: D.S. to a segno by its label, or D.C. to the start.
 
