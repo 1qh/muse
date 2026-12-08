@@ -159,12 +159,12 @@ def final_route(root: ET.Element) -> Score:
     for part in parts:
         for bar, measure in zip(bars, part.findall("measure"), strict=False):
             for sound in measure.iter("sound"):
-                if sound.get("segno"):
-                    bar.segno, bar.segno_label = True, sound.get("segno") or "segno"
+                if (label := sound.get("segno")) is not None:
+                    bar.segno, bar.segno_label = True, label
                 bar.coda |= bool(sound.get("coda"))
                 bar.to_coda |= bool(sound.get("tocoda"))
-                if sound.get("dalsegno"):
-                    bar.dal_segno, bar.jump_to = True, sound.get("dalsegno") or "segno"
+                if (target := sound.get("dalsegno")) is not None:
+                    bar.dal_segno, bar.jump_to = True, target
                 bar.da_capo |= bool(sound.get("dacapo"))
                 bar.fine |= bool(sound.get("fine"))
             for repeat in measure.iter("repeat"):
