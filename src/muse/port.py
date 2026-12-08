@@ -136,7 +136,8 @@ def instrument_change(change: InstrumentChange, text: str) -> str:
     )
     channel = f'<Channel><program value="{change.program}"/></Channel>'
     identity = escape(change.musicxml_id.rsplit(".", 1)[-1])
-    return f'<InstrumentChange><Instrument id="{identity}">{names}{channel}</Instrument><init>1</init>{text}</InstrumentChange>'
+    instrument = f'<Instrument id="{identity}">{names}{channel}</Instrument>'
+    return f"<InstrumentChange>{instrument}<init>1</init>{text}</InstrumentChange>"
 
 
 def instrument_changes(text: str, changes: list[InstrumentChange]) -> str:

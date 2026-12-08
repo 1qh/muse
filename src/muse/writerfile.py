@@ -301,12 +301,12 @@ def instruments_of(root: ET.Element) -> dict[str, Instrument]:
         Each instrument by its id.
 
     """
-    programs = {
-        midi.get("id"): int(midi.findtext("midi-program") or "1") - 1 for midi in root.iter("midi-instrument")
-    }
+    programs = {midi.get("id"): int(midi.findtext("midi-program") or "1") - 1 for midi in root.iter("midi-instrument")}
     return {
         each.get("id", ""): Instrument(
-            each.findtext("instrument-name") or "", each.findtext("instrument-sound") or "", programs.get(each.get("id"), 0),
+            each.findtext("instrument-name") or "",
+            each.findtext("instrument-sound") or "",
+            programs.get(each.get("id"), 0),
         )
         for each in root.iter("score-instrument")
     }
@@ -362,6 +362,32 @@ def note_into(node: ET.Element, measure: Measure, reading: Reading) -> None:
         measure.position = onset + Fraction(number(node, "duration"), reading.divisions)
 
 
+def instrument_change_into(node: ET.Element, measure: Measure, reading: Reading) -> None:
+    """Read a measure-level instrument change at the cursor, with the part list's instrument and program.
+
+    Raises:
+        WriterFileError: The change names an instrument the part list lacks.
+
+    """
+    change = node.find("instrument-change")
+    if change is None:
+        return
+    instrument = reading.instruments.get(change.get("id", ""))
+    if instrument is None:
+        msg = f"bar {measure.bar.number}: instrument change to {change.get('id')!r}, absent from the part list"
+        raise WriterFileError(msg)
+    measure.bar.instrument_changes.append(
+        InstrumentChange(
+            measure.position,
+            "",
+            instrument.name,
+            instrument.name,
+            instrument.musicxml_id,
+            instrument.program,
+        ),
+    )
+
+
 def measure_of(node: ET.Element, at: int, reading: Reading) -> Bar:
     """Read 1 measure into its bar.
 
@@ -383,14 +409,8 @@ def measure_of(node: ET.Element, at: int, reading: Reading) -> Bar:
             bar.chords.append(chord_of(child, placed(child, measure.position, reading.divisions)))
         elif child.tag == "direction":
             direction_into(child, bar, placed(child, measure.position, reading.divisions))
-        elif child.tag == "sound" and (change := child.find("instrument-change")) is not None:
-            instrument = reading.instruments.get(change.get("id", ""))
-            if instrument is not None:
-                bar.instrument_changes.append(
-                    InstrumentChange(
-                        measure.position, "", instrument.name, instrument.name, instrument.musicxml_id, instrument.program,
-                    ),
-                )
+        elif child.tag == "sound":
+            instrument_change_into(child, measure, reading)
         elif child.tag == "barline":
             barline_into(child, bar)
         elif child.tag == "note":
@@ -477,6 +497,9 @@ def decode(path: pathlib.Path) -> Score:
     Returns:
         The score.
 
+    Raises:
+        WriterFileError: A bar's instrument changes and the file's InstrumentChange texts differ in count.
+
     """
     with tempfile.TemporaryDirectory(prefix="writerfile-") as folder:
         root = export(path, pathlib.Path(folder))
@@ -485,7 +508,8 @@ def decode(path: pathlib.Path) -> Score:
     for bar in score.bars:
         texts = words.get(bar.number, [])
         if len(texts) != len(bar.instrument_changes):
-            msg = f"{path.name}: bar {bar.number} holds {len(bar.instrument_changes)} instrument changes, the file {len(texts)}"
+            held = len(bar.instrument_changes)
+            msg = f"{path.name}: bar {bar.number} holds {held} instrument changes, the file {len(texts)}"
             raise WriterFileError(msg)
         bar.instrument_changes = [
             dataclasses.replace(change, words=text) for change, text in zip(bar.instrument_changes, texts, strict=True)

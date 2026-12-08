@@ -59,6 +59,13 @@ def test_an_instrument_change_reads_its_instrument_and_0_based_program() -> None
     assert (change.name, change.musicxml_id, change.program) == ("Violin", "strings.violin", 40)
 
 
+def test_an_instrument_change_to_an_unlisted_instrument_is_refused() -> None:
+    bar = measure("<sound><instrument-change id='P1-I9'/></sound>" + WHOLE.format(step="C"))
+    root = ET.fromstring(f"<score-partwise><part id='P1'>{bar}</part></score-partwise>")
+    with pytest.raises(writerfile.WriterFileError, match="P1-I9"):
+        writerfile.read(root, "fixture")
+
+
 def test_change_words_reads_each_measure_s_instrument_change_text_without_markup(tmp_path: pathlib.Path) -> None:
     mscz = tmp_path / "song.mscz"
     with zipfile.ZipFile(mscz, "w") as archive:

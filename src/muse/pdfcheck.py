@@ -434,8 +434,8 @@ def seating_problems(path: pathlib.Path) -> list[str]:
     ]
 
 
-def is_jump(word: tuple, coda_lines: set[tuple[int, int]]) -> bool:
-    """A word of a jump marking; "To" counts only on a line holding "Coda", never in "To Violin".
+def is_jump(word: tuple[float, float, float, float, str, int, int, int], coda_lines: set[tuple[int, int]]) -> bool:
+    """Tell whether a word belongs to a jump marking: "To" counts only on a line holding "Coda", never in "To Violin".
 
     Returns:
         Whether the word belongs to a jump marking.
