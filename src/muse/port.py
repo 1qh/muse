@@ -579,7 +579,7 @@ def boxed_sign(element: str) -> str:
         The element as its sign alone in its colored box.
 
     """
-    if "<label>fine</label>" in element or "<jumpTo>start</jumpTo>" in element:
+    if any(f"<{tag}>{value}</{tag}>" in element for tag, value in jumps.WORD_SIGNS):
         return element
     kind = "segno" if element.startswith("<Jump") or "<label>segno" in element else "coda"
     bare = re.sub(r"<offset[^>]*/>", "", element)

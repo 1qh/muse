@@ -1,5 +1,6 @@
 """The piano sheet, chord timing, song folders and what a saved score holds."""
 
+import xml.etree.ElementTree as ET
 import zipfile
 from fractions import Fraction
 from pathlib import Path
@@ -594,6 +595,28 @@ def test_a_raw_character_is_not_a_built_in_sign(tmp_path: Path) -> None:
     assert scorefile.builtin_sign_problems(forced) == ["codab forces a font"]
 
 
+def test_fine_and_dc_stay_the_sheets_words_unboxed(tmp_path: Path) -> None:
+    """Fine and D.C. point at no sign: their words and missing box are right; a coda that carries words is not."""
+    words = write_score(
+        tmp_path / "w.mscz",
+        HARMONY_ON_1,
+        extra=(
+            "<Marker><text>Fine</text><label>fine</label><markerType>fine</markerType></Marker>"
+            "<Jump><text>D.C. al Fine</text><jumpTo>start</jumpTo><playUntil>fine</playUntil></Jump>"
+        ),
+    )
+    assert scorefile.builtin_sign_problems(words) == []
+    worded = write_score(
+        tmp_path / "c.mscz",
+        HARMONY_ON_1,
+        extra=(
+            "<Marker><frameType>1</frameType><frameFgColor r='0' g='0' b='220' a='255'/>"
+            "<text><sym>coda</sym> To Coda</text><label>codab</label><markerType>codab</markerType></Marker>"
+        ),
+    )
+    assert "jump sign carries words: To Coda" in scorefile.builtin_sign_problems(worded)
+
+
 SONG = Song("Name", "Dm", -1, "Em", 1, "up", 2, "Name")
 SAME = Song("Same", "Em", 1, "Em", 1, "", 0, "Same")
 
@@ -805,3 +828,23 @@ def test_the_verifier_opens_a_lone_chord_unless_it_prints_over_an_event_in_the_s
     assert verify.chord_beat_problems(tmp_path, saved) == []
     monkeypatch.setattr(verify, "decode", lambda _path: Score([late], [], []))
     assert verify.chord_beat_problems(tmp_path, saved) == ["bar 1: chords on ['0'], due on ['2']"]
+
+
+def test_a_second_voice_with_gaps_fills_its_bar_through_forwards() -> None:
+    """A voice 2 note with the rest of the bar as a <forward> of that voice fills the bar; a short voice does not."""
+
+    def built(gap: str) -> list[str]:
+        root = ET.fromstring(
+            "<score-partwise><part><measure><attributes><divisions>1</divisions></attributes>"
+            "<note><pitch><step>C</step><octave>4</octave></pitch><duration>4</duration><voice>1</voice></note>"
+            "<backup><duration>4</duration></backup>"
+            "<note><pitch><step>E</step><octave>4</octave></pitch><duration>1</duration><voice>2</voice></note>"
+            f"{gap}</measure></part></score-partwise>",
+        )
+        problems: list[str] = []
+        bar = Bar(1, 0, 0.0, 0.0, Fraction(4))
+        verify._duration_problems(Score([bar], [], []), root, root.findall("part"), problems)
+        return problems
+
+    assert built("<forward><duration>3</duration><voice>2</voice></forward>") == []
+    assert built("") == ["bar 1 voice 2: 1 quarters vs 4"]

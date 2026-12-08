@@ -13,6 +13,7 @@ if TYPE_CHECKING:
 
 SIGN_SIZE = 25
 LABELS = {"segno": "segno", "coda": "codab"}
+WORD_SIGNS = (("label", "fine"), ("jumpTo", "start"))
 
 WORDS = {
     "To Coda": (

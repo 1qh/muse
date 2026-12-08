@@ -423,6 +423,10 @@ def _duration_problems(score: Score, root: ET.Element, parts: list[ET.Element], 
             if n.find("chord") is None and n.find("grace") is None and n.find("duration") is not None:
                 v = n.findtext("voice") or "1"
                 totals[v] = totals.get(v, 0) + int(text_of(n, "duration"))
+        for gap in m.findall("forward"):
+            v = gap.findtext("voice")
+            if v is not None and v in totals:
+                totals[v] += int(text_of(gap, "duration"))
         for v, t in totals.items():
             if Fraction(t, div) != bar.length:
                 problems.append(f"bar {bar.number} voice {v}: {Fraction(t, div)} quarters vs {bar.length}")
@@ -457,10 +461,10 @@ def check(src: pathlib.Path, out: pathlib.Path, work: pathlib.Path) -> list[str]
 
 
 def main() -> None:
-    args = launch.arguments(3, "python -m muse.verify <sources> <sheets> <work>", 3)
     launch.ignore_terminal_stops()
     launch.require_private()
     launch.require_mscore()
+    args = launch.arguments(3, "python -m muse.verify <sources> <sheets> <work>", 3)
     src_dir, out, work = map(pathlib.Path, args[:3])
     total = 0
     for src in sources(src_dir):
