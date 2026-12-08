@@ -1,10 +1,12 @@
 """Jumps: every jump the model holds is written as a word the import keeps and read back as MuseScore's own element."""
 
+import xml.etree.ElementTree as ET
 from fractions import Fraction
 
 import pytest
 
-from muse import jumps, musicxml, navigate
+from muse import jumps, musicxml, navigate, writerfile
+from muse.audio import TimedChord
 from muse.model import Bar, Score
 
 
@@ -53,6 +55,21 @@ def test_an_unprinted_sign_stays_hidden_when_it_becomes_an_element() -> None:
     plain = "<Measure><voice><StaffText><text>Fine</text></StaffText></voice></Measure>"
     shown = jumps.rewrite(plain, {}, jumps.sign_marker)
     assert "<Marker><style>" in shown
+
+
+def test_a_writer_file_chord_inside_a_held_note_keeps_its_offset() -> None:
+    measure = ET.fromstring(
+        "<score-partwise><part id='P1'><measure number='1'><attributes><divisions>4</divisions>"
+        "<time><beats>4</beats><beat-type>4</beat-type></time></attributes>"
+        "<harmony><root><root-step>F</root-step></root><kind text='sus'>suspended-fourth</kind></harmony>"
+        "<harmony><root><root-step>F</root-step></root><kind text=''>major</kind><offset>8</offset></harmony>"
+        "<note><pitch><step>F</step><octave>4</octave></pitch><duration>16</duration><voice>1</voice>"
+        "<type>whole</type></note></measure></part></score-partwise>",
+    )
+    chords = writerfile.read(measure, "fixture").bars[0].chords
+    timed = [chord for chord in chords if isinstance(chord, TimedChord)]
+    assert len(timed) == len(chords)
+    assert [chord.onset for chord in timed] == [Fraction(0), Fraction(2)]
 
 
 def test_the_walk_follows_da_capo_numbered_segnos_and_fine() -> None:

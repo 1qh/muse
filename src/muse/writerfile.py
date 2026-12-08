@@ -79,6 +79,18 @@ def export(path: pathlib.Path, folder: pathlib.Path) -> ET.Element:
     return ET.parse(target).getroot()
 
 
+def placed(node: ET.Element, position: Fraction, divisions: int) -> Fraction:
+    """Find where a harmony or direction sits: the cursor, moved by the offset the writer gave it.
+
+    An offset places a chord or a word inside a held note, as a chord on beat 3 of a whole note.
+
+    Returns:
+        The onset.
+
+    """
+    return position + Fraction(number(node, "offset"), divisions)
+
+
 def number(node: ET.Element | None, tag: str, default: int = 0) -> int:
     text = None if node is None else node.findtext(tag)
     return default if text is None else int(float(text))
@@ -306,9 +318,9 @@ def measure_of(node: ET.Element, at: int, reading: Reading) -> Bar:
             step = Fraction(number(child, "duration"), reading.divisions)
             measure.position += step if child.tag == "forward" else -step
         elif child.tag == "harmony":
-            bar.chords.append(chord_of(child, measure.position))
+            bar.chords.append(chord_of(child, placed(child, measure.position, reading.divisions)))
         elif child.tag == "direction":
-            direction_into(child, bar, measure.position)
+            direction_into(child, bar, placed(child, measure.position, reading.divisions))
         elif child.tag == "barline":
             barline_into(child, bar)
         elif child.tag == "note":
