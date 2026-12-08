@@ -141,10 +141,10 @@ def entries(song: Song, work: pathlib.Path, videos: pathlib.Path) -> list[dict[s
 
 def main() -> None:
     """Write 1 job for every named song and run it once through the app's practice view mode."""
-    args = launch.arguments(4, "python -m muse.practice <sources joined with :> <work> <videos> <song>...")
     launch.ignore_terminal_stops()
     launch.require_private()
     launch.require_mscore()
+    args = launch.arguments(4, "python -m muse.practice <sources joined with :> <work> <videos> <song>...")
     folders = [pathlib.Path(f) for f in args[0].split(":")]
     work, videos = pathlib.Path(args[1]), pathlib.Path(args[2])
     names = args[3:]

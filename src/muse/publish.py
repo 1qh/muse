@@ -201,7 +201,6 @@ def purge(out: pathlib.Path, run: Runner = sh) -> None:
 
 
 def main() -> None:
-    args = launch.arguments(3, "python -m muse.publish <sources> <sheets> <work> [song names]")
     launch.ignore_terminal_stops()
     launch.require_private()
     launch.require_mscore()
@@ -211,6 +210,7 @@ def main() -> None:
         ("homr", gate.homr_command()),
         ("pdftotext", toolpath.which("pdftotext")),
     )
+    args = launch.arguments(3, "python -m muse.publish <sources> <sheets> <work> [song names]")
     src, out, work = map(pathlib.Path, args[:3])
     try:
         blocked = publish(Places(src, out, work), names=tuple(args[3:]))

@@ -690,18 +690,12 @@ def _named_sources(folders: pathlib.Path, wanted: list[str]) -> list[pathlib.Pat
 
 
 def main() -> None:
-    args = launch.arguments(1, "python -m muse.build <sources> <sheets> <work> [song names] [--publish]")
-    child_mode = args[:1] == [CHILD_FLAG]
-    if child_mode:
-        args = launch.arguments(4, "python -m muse.build --song <source> <stage> <work> [gated-from]", 5)
-    else:
-        args = launch.arguments(
-            CHILD_REQUIRED_ARGS + args.count("--publish"),
-            "python -m muse.build <sources> <sheets> <work> [song names] [--publish]",
-        )
     launch.ignore_terminal_stops()
     launch.require_private()
+    args = launch.arguments(0, "python -m muse.build <sources> <sheets> <work> [song names] [--publish]")
+    child_mode = args[:1] == [CHILD_FLAG]
     publishing = "--publish" in args
+    required_args = CHILD_REQUIRED_ARGS + args.count("--publish")
     if not child_mode:
         args = [arg for arg in args if arg != "--publish"]
     selected = (
@@ -712,6 +706,14 @@ def main() -> None:
     _require_tools(publishing=publishing and not child_mode, sources=selected)
     if child_mode and len(args[1:]) > CHILD_REQUIRED_ARGS:
         gate.require_gate_tools([pathlib.Path(args[1])])
+    if child_mode:
+        args = launch.arguments(4, "python -m muse.build --song <source> <stage> <work> [gated-from]", 5)
+    else:
+        args = launch.arguments(
+            required_args,
+            "python -m muse.build <sources> <sheets> <work> [song names] [--publish]",
+        )
+        args = [arg for arg in args if arg != "--publish"]
     faulthandler.register(signal.SIGUSR1, all_threads=True)
     if child_mode:
         child_main(*map(pathlib.Path, args[1:]))
@@ -720,7 +722,6 @@ def main() -> None:
     launch.require_serve()
     src_dir, out_dir, work = map(pathlib.Path, args[:3])
     sources = ordered(selected if selected is not None else _named_sources(src_dir, args[3:]))
-    stage = work / "stage" if publishing else out_dir
     began = time.monotonic()
     reports: list[dict[str, object]] = []
     refused: list[str] = []
@@ -728,7 +729,13 @@ def main() -> None:
     workers = free_workers(len(sources))
     os.environ[launch.SLOTS_VARIABLE] = str(max(1, (os.cpu_count() or 1) // workers))
     layout.install_extension()
-    _run(sources, workers, (src_dir, out_dir, work, stage, publishing), (reports, refused, blocked), began)
+    _run(
+        sources,
+        workers,
+        (src_dir, out_dir, work, work / "stage" if publishing else out_dir, publishing),
+        (reports, refused, blocked),
+        began,
+    )
     _record(work, reports, began)
     if refused or blocked:
         msg = f"refused: {refused} blocked: {blocked}"

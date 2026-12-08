@@ -761,8 +761,8 @@ def all_problems(path: pathlib.Path, title: str) -> list[str]:
 
 
 def main() -> None:
-    args = launch.arguments(1, "python -m muse.pdfcheck <sheets>", 1)
     launch.ignore_terminal_stops()
+    args = launch.arguments(1, "python -m muse.pdfcheck <sheets>", 1)
     bad = 0
     for path in sorted(pathlib.Path(args[0]).glob("*.pdf")):
         found = text_problems(path)

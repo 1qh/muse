@@ -78,10 +78,10 @@ def code_problems(check: Callable[..., subprocess.CompletedProcess[str]] = subpr
 
 
 def main() -> None:
-    args = launch.arguments(1, "python -m muse.preflight <sources>", 1)
     launch.ignore_terminal_stops()
     launch.require_private()
     launch.require_tools(("python", sys.executable))
+    args = launch.arguments(1, "python -m muse.preflight <sources>", 1)
     bad = {src.stem: found for src in sources(pathlib.Path(args[0])) if (found := song_problem(src))}
     for song, reason in bad.items():
         sys.stdout.write(f"blocked {song}: {reason}\n")

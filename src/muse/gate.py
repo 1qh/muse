@@ -54,6 +54,7 @@ MIN_HOMR_AGREEMENT = 0.6
 AUDIOCHECK_SECONDS = 1500
 AUDIOCHECK_IDENTITY_SECONDS = 5
 AUDIOCHECK_MISSING = "audiocheck not found: install it or set MUSE_AUDIOCHECK"
+REQUIRED_ARGS = 3
 
 
 def line_starts(pdf: pathlib.Path) -> list[int]:
@@ -632,13 +633,18 @@ def require_gate_tools(found: list[pathlib.Path] | None) -> None:
 
 
 def main() -> None:
-    args = launch.arguments(3, "python -m muse.gate <source folders> <sheets folder> <work folder> [song names]")
     launch.ignore_terminal_stops()
     launch.require_private()
     launch.require_mscore()
+    args = launch.arguments(0, "python -m muse.gate <source folders> <sheets folder> <work folder> [song names]")
     wanted = args[3:]
-    found = [src for src in sources(pathlib.Path(args[0])) if not wanted or src.stem.rsplit("-", 1)[0] in wanted]
-    require_gate_tools(found)
+    found = (
+        [src for src in sources(pathlib.Path(args[0])) if not wanted or src.stem.rsplit("-", 1)[0] in wanted]
+        if len(args) >= REQUIRED_ARGS
+        else []
+    )
+    require_gate_tools(found if len(args) >= REQUIRED_ARGS else None)
+    args = launch.arguments(3, "python -m muse.gate <source folders> <sheets folder> <work folder> [song names]")
     src_dir, out, work = map(pathlib.Path, args[:3])
     work.mkdir(parents=True, exist_ok=True)
     total = 0

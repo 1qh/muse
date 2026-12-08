@@ -56,8 +56,8 @@ def lines(src: pathlib.Path) -> list[str]:
 
 def main() -> None:
     """Print the reading of the supplied PDF or audio folder."""
-    args = launch.arguments(1, "python -m muse.report <source>", 1)
     launch.ignore_terminal_stops()
+    args = launch.arguments(1, "python -m muse.report <source>", 1)
     sys.stdout.write("\n".join(lines(pathlib.Path(args[0]))) + "\n")
 
 

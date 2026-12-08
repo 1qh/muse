@@ -13,6 +13,28 @@ from muse import launch
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 
 
+@pytest.fixture
+def command_env(tmp_path: pathlib.Path) -> dict[str, str]:
+    """Supply private configuration and tools that accept help only.
+
+    Returns:
+        Environment for argument refusals after dependency checks.
+
+    """
+    for name in ("mscore", "git", "git-filter-repo", "homr", "pdftotext", "audiocheck"):
+        tool = tmp_path / name
+        tool.write_text('#!/bin/sh\n[ "$#" -eq 1 ] && [ "$1" = "--help" ] || exit 99\n', encoding="utf-8")
+        tool.chmod(0o755)
+    return os.environ | {
+        "MUSE_AUDIOCHECK": str(tmp_path / "audiocheck"),
+        "MUSE_HOMR": str(tmp_path / "homr"),
+        "MUSE_MSCORE": str(tmp_path / "mscore"),
+        "MUSE_PRIVATE": str(tmp_path),
+        "PATH": os.pathsep.join((str(tmp_path), os.environ.get("PATH", ""))),
+        "PYTHONPATH": str(ROOT / "src"),
+    }
+
+
 def entry_points() -> list[str]:
     """Find executable modules that parse command arguments.
 
@@ -40,13 +62,13 @@ def test_entry_point_discovery_finds_known_command() -> None:
 
 
 @pytest.mark.parametrize("module", entry_points())
-def test_entry_point_refuses_missing_arguments(module: str) -> None:
+def test_entry_point_refuses_missing_arguments(module: str, command_env: dict[str, str]) -> None:
     done = subprocess.run(
         [sys.executable, "-m", module],
         capture_output=True,
         check=False,
         cwd=ROOT,
-        env=os.environ | {"PYTHONPATH": str(ROOT / "src")},
+        env=command_env,
         timeout=30,
     )
     assert done.returncode == 2, done.stderr.decode()
@@ -98,13 +120,13 @@ def test_arguments_preserves_valid_arguments(
         ["source", "sheets", "--publish"],
     ],
 )
-def test_build_refuses_incomplete_or_excess_child_arguments(args: list[str]) -> None:
+def test_build_refuses_incomplete_or_excess_child_arguments(args: list[str], command_env: dict[str, str]) -> None:
     done = subprocess.run(
         [sys.executable, "-m", "muse.build", *args],
         capture_output=True,
         check=False,
         cwd=ROOT,
-        env=os.environ | {"PYTHONPATH": str(ROOT / "src")},
+        env=command_env,
         timeout=30,
     )
     assert done.returncode == 2, done.stderr.decode()

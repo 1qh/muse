@@ -106,9 +106,9 @@ def check(src: pathlib.Path, out: pathlib.Path, work: pathlib.Path) -> tuple[int
 
 
 def main() -> None:
-    args = launch.arguments(3, "python -m muse.navigate <sources> <sheets> <work>", 3)
     launch.ignore_terminal_stops()
     launch.require_mscore()
+    args = launch.arguments(3, "python -m muse.navigate <sources> <sheets> <work>", 3)
     src_dir, out, work = map(pathlib.Path, args[:3])
     bad = 0
     for src in sources(src_dir):

@@ -53,10 +53,10 @@ def blob(out: pathlib.Path, name: str) -> bytes | None:
 
 
 def main() -> None:
-    src_dirs, out = map(pathlib.Path, launch.arguments(2, "python -m muse.status <sources> <sheets>", 2))
     launch.ignore_terminal_stops()
     launch.require_private()
     launch.require_tools(("git", toolpath.which("git")))
+    src_dirs, out = map(pathlib.Path, launch.arguments(2, "python -m muse.status <sources> <sheets>", 2))
     current = stale = missing = 0
     for src in sources(src_dirs):
         if src.suffix == ".audio" and gate.audiocheck_command() is None:
