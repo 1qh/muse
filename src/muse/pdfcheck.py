@@ -19,6 +19,7 @@ MAX_TEXT_BOX = 40.0
 RIGHT_LIMIT = 0.975
 TOUCHING_HEIGHT = 0.5
 JUMP_WORDS = ("D.S.", "al", "To", "Coda")
+JUMP_ANCHORS = ("D.S.", "D.C.", "Coda")
 TEXT_OVERLAP = 2.0
 JUMP_GAP = 4.0
 SIGNS = "\ue047\ue048"
@@ -434,16 +435,19 @@ def seating_problems(path: pathlib.Path) -> list[str]:
     ]
 
 
-def is_jump(word: tuple[float, float, float, float, str, int, int, int], coda_lines: set[tuple[int, int]]) -> bool:
-    """Tell whether a word belongs to a jump marking: "To" counts only on a line holding "Coda", never in "To Violin".
+def is_jump(word: tuple[float, float, float, float, str, int, int, int], anchor_lines: set[tuple[int, int]]) -> bool:
+    """Tell whether a word belongs to a jump marking.
+
+    An anchor ("Coda", "D.S.", "D.C.") always does; a connective ("To", "al") only on a line holding an anchor, so
+    "To Violin" and a lyric "al" stay words.
 
     Returns:
         Whether the word belongs to a jump marking.
 
     """
-    if word[4] == "To":
-        return (word[5], word[6]) in coda_lines
-    return word[4] in JUMP_WORDS
+    if word[4] in JUMP_ANCHORS:
+        return True
+    return word[4] in JUMP_WORDS and (word[5], word[6]) in anchor_lines
 
 
 def text_collisions(path: pathlib.Path) -> list[tuple[int, float, str]]:
@@ -460,12 +464,12 @@ def text_collisions(path: pathlib.Path) -> list[tuple[int, float, str]]:
             for w in page.get_text("words")
             if w[3] - w[1] <= MAX_TEXT_BOX and not all(ord(c) in PRIVATE_USE for c in w[4])
         ]
-        coda_lines = {(w[5], w[6]) for w in words if w[4] == "Coda"}
+        anchor_lines = {(w[5], w[6]) for w in words if w[4] in JUMP_ANCHORS}
         for i, a in enumerate(words):
             for b in words[i + 1 :]:
                 wide = min(a[2], b[2]) - max(a[0], b[0])
                 tall = min(a[3], b[3]) - max(a[1], b[1])
-                jump = is_jump(a, coda_lines) != is_jump(b, coda_lines)
+                jump = is_jump(a, anchor_lines) != is_jump(b, anchor_lines)
                 if wide > (-JUMP_GAP if jump else TEXT_OVERLAP) and tall > min(a[3] - a[1], b[3] - b[1]) * TOUCHING_HEIGHT:
                     found.append((number - 1, b[1], b[4]))
     return found

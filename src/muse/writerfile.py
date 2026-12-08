@@ -120,14 +120,23 @@ def head_of(note: ET.Element, x: float) -> Head | None:
     Returns:
         The head, or none for a rest.
 
+    Raises:
+        WriterFileError: The note names no pitch, no unpitched step and no rest, or its pitch has no step.
+
     """
     pitch = note.find("pitch")
     if pitch is not None:
-        step, octave, alter = pitch.findtext("step") or "C", number(pitch, "octave"), number(pitch, "alter")
+        step, octave, alter = pitch.findtext("step"), number(pitch, "octave"), number(pitch, "alter")
     elif (unpitched := note.find("unpitched")) is not None:
-        step, octave, alter = unpitched.findtext("display-step") or "C", number(unpitched, "display-octave"), 0
-    else:
+        step, octave, alter = unpitched.findtext("display-step"), number(unpitched, "display-octave"), 0
+    elif note.find("rest") is not None:
         return None
+    else:
+        msg = "a note with no pitch, no unpitched display step and no rest"
+        raise WriterFileError(msg)
+    if step is None or not step.strip():
+        msg = "a note whose pitch names no step"
+        raise WriterFileError(msg)
     shape = "normal"
     if (notehead := note.find("notehead")) is not None:
         shape = SMUFL_SHAPES.get(notehead.get("smufl") or "", NOTEHEADS.get(notehead.text or "", "normal"))
@@ -303,10 +312,14 @@ def barline_into(barline: ET.Element, bar: Bar) -> None:
         bar.repeat_end |= repeat.get("direction") == "backward"
     ending = barline.find("ending")
     if ending is not None:
+        number_text = ending.get("number")
+        if number_text is None or not number_text.strip():
+            msg = "a volta with no number; MusicXML requires one"
+            raise WriterFileError(msg)
         if ending.get("type") == "start":
-            bar.volta = (ending.get("number") or "1").split(",")[0].strip()
+            bar.volta = number_text.split(",")[0].strip()
         else:
-            bar.volta_stop = (ending.get("number") or "1").split(",")[0].strip()
+            bar.volta_stop = number_text.split(",")[0].strip()
     style = BAR_STYLES.get(barline.findtext("bar-style") or "")
     if style == "double":
         bar.double = True
@@ -314,11 +327,14 @@ def barline_into(barline: ET.Element, bar: Bar) -> None:
 
 @dataclasses.dataclass(frozen=True)
 class Instrument:
-    """1 instrument of the part list: its name, MusicXML id and MIDI program (0-based, as MuseScore stores it)."""
+    """1 instrument of the part list: its name, MusicXML id and MIDI program (0-based, as MuseScore stores it).
+
+    The program is None when the part list gives none; an instrument change to it is refused rather than played as piano.
+    """
 
     name: str
     musicxml_id: str
-    program: int
+    program: int | None
 
 
 def instruments_of(root: ET.Element) -> dict[str, Instrument]:
@@ -328,12 +344,16 @@ def instruments_of(root: ET.Element) -> dict[str, Instrument]:
         Each instrument by its id.
 
     """
-    programs = {midi.get("id"): int(midi.findtext("midi-program") or "1") - 1 for midi in root.iter("midi-instrument")}
+    programs: dict[str | None, int] = {}
+    for midi in root.iter("midi-instrument"):
+        text = midi.findtext("midi-program")
+        if text is not None and text.strip():
+            programs[midi.get("id")] = int(text) - 1
     return {
         each.get("id", ""): Instrument(
             each.findtext("instrument-name") or "",
             each.findtext("instrument-sound") or "",
-            programs.get(each.get("id"), 0),
+            programs.get(each.get("id")),
         )
         for each in root.iter("score-instrument")
     }
@@ -393,7 +413,7 @@ def instrument_change_into(node: ET.Element, measure: Measure, reading: Reading)
     """Read a measure-level instrument change at the cursor, with the part list's instrument and program.
 
     Raises:
-        WriterFileError: The change names an instrument the part list lacks.
+        WriterFileError: The change names an instrument the part list lacks, or one with no MIDI program or sound id.
 
     """
     change = node.find("instrument-change")
@@ -402,6 +422,9 @@ def instrument_change_into(node: ET.Element, measure: Measure, reading: Reading)
     instrument = reading.instruments.get(change.get("id", ""))
     if instrument is None:
         msg = f"bar {measure.bar.number}: instrument change to {change.get('id')!r}, absent from the part list"
+        raise WriterFileError(msg)
+    if instrument.program is None or not instrument.musicxml_id:
+        msg = f"bar {measure.bar.number}: instrument change to {instrument.name!r} with no MIDI program or sound id"
         raise WriterFileError(msg)
     measure.bar.instrument_changes.append(
         InstrumentChange(

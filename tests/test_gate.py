@@ -222,6 +222,20 @@ def test_words_of_one_text_never_collide_but_a_jump_word_beside_another_text_doe
     assert [c[2] for c in pdfcheck.text_collisions(path)] == ["Chorus"]
 
 
+def test_a_connective_counts_as_a_jump_word_only_beside_an_anchor(tmp_path: pathlib.Path) -> None:
+    path = tmp_path / "words.pdf"
+    doc = pymupdf.open()
+    page = doc.new_page()
+    page.insert_text((100, 100), "al", fontsize=10)
+    al_end = max(w[2] for w in page.get_text("words") if w[4] == "al")
+    page.insert_text((al_end + 1.5, 100), "chorus", fontsize=10)
+    page.insert_text((100, 300), "D.S. al Coda", fontsize=10)
+    coda_end = max(w[2] for w in page.get_text("words") if w[4] == "Coda")
+    page.insert_text((coda_end + 1.5, 300), "verse", fontsize=10)
+    doc.save(path)
+    assert [c[2] for c in pdfcheck.text_collisions(path)] == ["verse"]
+
+
 def test_a_server_error_retries_and_a_real_refusal_does_not(tmp_path: pathlib.Path) -> None:
     seen: list[tuple[str, ...]] = []
 

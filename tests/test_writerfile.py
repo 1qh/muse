@@ -59,6 +59,30 @@ def test_an_instrument_change_reads_its_instrument_and_0_based_program() -> None
     assert (change.name, change.musicxml_id, change.program) == ("Violin", "strings.violin", 40)
 
 
+def test_a_note_with_no_pitch_and_no_rest_is_refused() -> None:
+    with pytest.raises(writerfile.WriterFileError, match="no pitch"):
+        writerfile.head_of(ET.fromstring("<note><duration>4</duration></note>"), 0.0)
+    assert writerfile.head_of(ET.fromstring("<note><rest/><duration>4</duration></note>"), 0.0) is None
+
+
+def test_a_volta_with_no_number_is_refused() -> None:
+    bar = Bar(1, 0, 0.0, 0.0, Fraction(4))
+    with pytest.raises(writerfile.WriterFileError, match="volta"):
+        writerfile.barline_into(ET.fromstring("<barline><ending type='start'/></barline>"), bar)
+
+
+def test_an_instrument_change_to_an_instrument_with_no_program_is_refused() -> None:
+    bar = measure("<sound><instrument-change id='P1-I2'/></sound>" + WHOLE.format(step="C"))
+    root = ET.fromstring(
+        "<score-partwise><part-list><score-part id='P1'><part-name>Piano</part-name>"
+        "<score-instrument id='P1-I2'><instrument-name>Violin</instrument-name>"
+        "<instrument-sound>strings.violin</instrument-sound></score-instrument>"
+        f"</score-part></part-list><part id='P1'>{bar}</part></score-partwise>",
+    )
+    with pytest.raises(writerfile.WriterFileError, match="no MIDI program"):
+        writerfile.read(root, "fixture")
+
+
 def test_a_named_song_without_a_source_is_refused(tmp_path: pathlib.Path) -> None:
     (tmp_path / "BanLong-Fm.pdf").write_bytes(b"%PDF-1.4")
     with pytest.raises(SystemExit, match="BanLong-Fm"):
