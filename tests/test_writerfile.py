@@ -265,3 +265,37 @@ def test_corrections_move_a_mistyped_chord_and_add_an_unprinted_fine(tmp_path: p
 def test_a_bare_ampersand_is_escaped_and_every_entity_kept() -> None:
     text = 'font-family="UTM A&S Graceland" a &amp; b &#38; c &#x26; d &lt;'
     assert writerfile.escaped_ampersands(text) == 'font-family="UTM A&amp;S Graceland" a &amp; b &#38; c &#x26; d &lt;'
+
+
+@pytest.mark.parametrize("repeats", ["", "<playRepeats>0</playRepeats>", "<playRepeats>1</playRepeats>"])
+def test_decode_takes_routes_from_native_elements_instead_of_exported_words(
+    tmp_path: pathlib.Path,
+    monkeypatch: pytest.MonkeyPatch,
+    repeats: str,
+) -> None:
+    path = tmp_path / "song.mscz"
+    with zipfile.ZipFile(path, "w") as archive:
+        archive.writestr(
+            "song.mscx",
+            "<museScore><Score><Staff id='1'><Measure><Marker><text>Segno9</text><label>verse</label>"
+            "</Marker></Measure><Measure><Jump><text>D.S.9 al Coda</text><jumpTo>verse</jumpTo>"
+            f"<playUntil>fine</playUntil><continueAt/>{repeats}</Jump></Measure></Staff></Score></museScore>",
+        )
+    exported = ET.fromstring(
+        "<score-partwise><part id='P1'>"
+        + measure(WHOLE.format(step="C"))
+        + measure(WHOLE.format(step="D"))
+        + "</part></score-partwise>",
+    )
+
+    def export(_path: pathlib.Path, _folder: pathlib.Path) -> ET.Element:
+        return exported
+
+    monkeypatch.setattr(writerfile, "export", export)
+    first, second = writerfile.decode(path).bars
+    assert first.segno
+    assert first.segno_label == "verse"
+    assert second.dal_segno
+    assert not second.da_capo
+    assert (second.jump_to, second.jump_until, second.jump_continue) == ("verse", "fine", "")
+    assert second.jump_play_repeats == ("1" in repeats)

@@ -7,9 +7,12 @@ from __future__ import annotations
 
 import re
 from typing import TYPE_CHECKING
+from xml.sax.saxutils import escape
 
 if TYPE_CHECKING:
     from collections.abc import Callable
+
+    from muse.model import Bar
 
 SIGN_SIZE = 25
 LABELS = {"segno": "segno", "coda": "codab"}
@@ -135,3 +138,47 @@ def rewrite(text: str, words: dict[str, str], sign: Callable[[str], str], cleara
                 at = chord + len("<Harmony>")
                 text = text[:at] + f'<offset x="{clearance}" y="0"/>' + text[at:]
     return text
+
+
+def routes(text: str, bars: list[Bar], implied: str | None) -> str:
+    """Carry model labels and playback settings onto the imported lead staff's playable elements.
+
+    Returns:
+        The native score text with exact route properties.
+
+    """
+    remaining = iter(bars)
+
+    def measure(found: re.Match[str]) -> str:
+        bar = next(remaining)
+        body = found[0]
+        until = bar.jump_until or implied or ""
+        continuation = bar.jump_continue
+        if continuation is None:
+            continuation = "codab" if until == "coda" else ""
+        properties = {
+            "jumpTo": "start" if bar.da_capo else bar.jump_to,
+            "playUntil": until,
+            "continueAt": continuation,
+            "playRepeats": str(int(bar.jump_play_repeats)),
+        }
+
+        def jump(match: re.Match[str]) -> str:
+            element = match[0]
+            for tag, value in properties.items():
+                element = re.sub(rf"<{tag}(?:>.*?</{tag}>|\s*/>)", "", element, flags=re.DOTALL)
+                element = element.replace("</Jump>", f"<{tag}>{escape(value)}</{tag}></Jump>")
+            return element
+
+        def marker(match: re.Match[str]) -> str:
+            element = match[0]
+            kind = re.search(r"<markerType>(.*?)</markerType>", element)
+            labels = {"segno": bar.segno_label, "codab": bar.coda_label, "coda": bar.to_coda_label, "fine": bar.fine_label}
+            if kind is not None and kind[1] in labels:
+                element = re.sub(r"<label>.*?</label>", f"<label>{escape(labels[kind[1]])}</label>", element)
+            return element
+
+        body = re.sub(r"<Jump>.*?</Jump>", jump, body, flags=re.DOTALL)
+        return re.sub(r"<Marker>.*?</Marker>", marker, body, flags=re.DOTALL)
+
+    return re.sub(r"<Measure\b[^>]*>.*?</Measure>", measure, text, count=len(bars), flags=re.DOTALL)

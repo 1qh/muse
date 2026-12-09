@@ -472,11 +472,16 @@ def _opening_directions(bar: Bar) -> list[str]:
         out.append(
             '<direction placement="above"><direction-type><segno/></direction-type><sound segno="segno"/></direction>',
         )
-    elif bar.segno:
+    elif bar.segno and re.fullmatch(r"segno\d", bar.segno_label):
         word = "Segno" + bar.segno_label.removeprefix("segno")
         out.append(
             f'<direction placement="above"><direction-type><words>{word}</words></direction-type>'
             f'<sound segno="{bar.segno_label}"/></direction>',
+        )
+    elif bar.segno:
+        out.append(
+            '<direction placement="above"><direction-type><segno/></direction-type>'
+            f'<sound segno="{escape(bar.segno_label)}"/></direction>',
         )
     if bar.coda:
         hidden = ' print-object="no"' if "coda" in bar.unprinted else ""
@@ -589,8 +594,9 @@ def jump_word_of(bar: Bar, implied: str | None = None) -> str:
         The jump word.
 
     """
-    kind = "D.C." if bar.da_capo else "D.S." + bar.jump_to.removeprefix("segno")
-    ending = {"coda": " al Coda", "fine": " al Fine", None: ""}[bar.jump_until or implied]
+    number = bar.jump_to.removeprefix("segno")
+    kind = "D.C." if bar.da_capo else "D.S." + (number if number.isdigit() else "")
+    ending = {"coda": " al Coda", "fine": " al Fine"}.get(bar.jump_until or implied, "")
     return kind + ending
 
 

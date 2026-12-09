@@ -104,7 +104,7 @@ BOX = (
 SIGN_BOX = {"segno": BOX.format(220, 0, 0), "coda": BOX.format(0, 0, 220)}
 
 
-def real_jumps(mscz: pathlib.Path, *, clear_chord: bool = False) -> None:
+def real_jumps(mscz: pathlib.Path, score: Score | None = None, *, clear_chord: bool = False) -> None:
     """Import keeps jump words as staff text; replace them with MuseScore's own jump elements."""
     items = {}
     with zipfile.ZipFile(mscz) as z:
@@ -114,6 +114,8 @@ def real_jumps(mscz: pathlib.Path, *, clear_chord: bool = False) -> None:
         if not name.endswith(".mscx"):
             continue
         text = jumps.rewrite(data.decode("utf-8"), jumps.WORDS, jumps.sign_marker, SIGN_CLEARANCE if clear_chord else None)
+        if score is not None:
+            text = jumps.routes(text, score.bars, musicxml.implied_end(score))
         items[name] = text.encode("utf-8")
     with zipfile.ZipFile(mscz, "w", zipfile.ZIP_DEFLATED) as z:
         for name, data in items.items():
@@ -712,6 +714,19 @@ def imported(score: Score, work: pathlib.Path, sheet: str, style: pathlib.Path, 
     whole = hashlib.sha256()
     for part in (
         text,
+        repr([
+            (
+                bar.segno_label,
+                bar.coda_label,
+                bar.to_coda_label,
+                bar.fine_label,
+                bar.jump_to,
+                bar.jump_until,
+                bar.jump_continue,
+                bar.jump_play_repeats,
+            )
+            for bar in score.bars
+        ]),
         style.read_text(encoding="utf-8"),
         str(clear),
         *(file.read_text(encoding="utf-8") for file in buildcache.sheet_code()),
@@ -727,7 +742,7 @@ def imported(score: Score, work: pathlib.Path, sheet: str, style: pathlib.Path, 
             fresh = path.with_name(path.stem + "-fresh.mscz")
             run("-S", str(style), "-o", str(fresh), str(xml))
             strip_title_frame(fresh)
-            real_jumps(fresh, clear_chord=clear)
+            real_jumps(fresh, score=score, clear_chord=clear)
             real_instrument_changes(fresh, score)
             big_signs(fresh)
             fresh.replace(path)

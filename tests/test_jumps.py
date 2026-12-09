@@ -1,13 +1,15 @@
 """Jumps: every jump the model holds is written as a word the import keeps and read back as MuseScore's own element."""
 
+import pathlib
 import xml.etree.ElementTree as ET
+import zipfile
 from fractions import Fraction
 
 import pytest
 
-from muse import jumps, musicxml, navigate, writerfile
+from muse import jumps, launch, musicxml, navigate, port, writerfile
 from muse.audio import TimedChord
-from muse.model import Bar, Score
+from muse.model import Bar, Event, Head, Score
 
 
 def bars(count: int) -> list[Bar]:
@@ -82,3 +84,107 @@ def test_the_walk_follows_da_capo_numbered_segnos_and_fine() -> None:
     numbered.bars[3].segno, numbered.bars[3].segno_label = True, "segno2"
     numbered.bars[5].dal_segno, numbered.bars[5].jump_to = True, "segno2"
     assert navigate.expected_order(numbered) == [1, 2, 3, 4, 5, 6, 4, 5, 6]
+
+
+@pytest.mark.parametrize("play_repeats", [False, True])
+def test_a_jump_replays_repeats_only_when_requested_and_releases_later_repeats(*, play_repeats: bool) -> None:
+    score = Score(bars(6), [], [])
+    score.bars[0].repeat_start = True
+    score.bars[1].repeat_end = True
+    score.bars[3].da_capo = True
+    score.bars[3].jump_until = "end"
+    score.bars[3].jump_play_repeats = play_repeats
+    score.bars[4].repeat_start = True
+    score.bars[5].repeat_end = True
+    replay = [1, 2, 1, 2, 3, 4] if play_repeats else [1, 2, 3, 4]
+    assert navigate.expected_order(score) == [1, 2, 1, 2, 3, 4, *replay, 5, 6, 5, 6]
+
+
+@pytest.mark.musescore
+def test_duplicate_segno_labels_land_at_the_last_marker_before_each_jump(tmp_path: pathlib.Path) -> None:
+    score = Score(bars(7), [], [], minor=False)
+    score.bars[0].time, score.bars[0].key = (4, 4), 0
+    for bar, step in zip(score.bars, "CDEFGAB", strict=True):
+        bar.voices = [[Event(0.0, [Head(0.0, 0.0, step, 4)], Fraction(4))]]
+    score.bars[0].segno = True
+    score.bars[1].fine = True
+    score.bars[2].segno = True
+    score.bars[3].dal_segno, score.bars[3].jump_until = True, "fine"
+    score.bars[4].segno = True
+    score.bars[5].dal_segno, score.bars[5].jump_until = True, "end"
+    score.bars[6].segno = True
+    expected_order = [1, 2, 3, 4, 3, 4, 5, 6, 5, 6, 7]
+    assert navigate.expected_order(score) == expected_order
+    xml, built, unrolled = (tmp_path / name for name in ("song.musicxml", "song.mscz", "unrolled.mscx"))
+    xml.write_text(musicxml.write(score), encoding="utf-8")
+    port.run("-o", str(built), str(xml))
+    port.real_jumps(built, score)
+    launch.mscore(["--unroll-repeats", "-o", str(unrolled), str(built)], 240, check=True)
+    played = [
+        sorted(int(pitch.text or 0) for pitch in measure.findall(".//Note/pitch"))
+        for measure in ET.parse(unrolled).findall("Score/Staff/Measure")
+    ]
+    assert played == [navigate.signature(score.bars[number - 1], 0) for number in expected_order]
+
+
+def test_native_route_labels_and_repeat_settings_survive_the_import(tmp_path: pathlib.Path) -> None:
+    score = Score(bars(3), [], [])
+    score.bars[0].segno, score.bars[0].segno_label = True, "verse"
+    score.bars[1].to_coda, score.bars[1].to_coda_label = True, "leave"
+    score.bars[1].dal_segno, score.bars[1].jump_to = True, "verse"
+    score.bars[1].jump_until, score.bars[1].jump_continue = "leave", "tail"
+    score.bars[1].jump_play_repeats = True
+    score.bars[2].coda, score.bars[2].coda_label = True, "tail"
+    path = tmp_path / "song.mscz"
+    with zipfile.ZipFile(path, "w") as archive:
+        archive.writestr(
+            "song.mscx",
+            '<museScore><Score><Staff id="1"><Measure><voice><StaffText><text><sym>segno</sym></text>'
+            "</StaffText></voice></Measure><Measure><voice><StaffText><text>To Coda</text></StaffText>"
+            "<StaffText><text>D.S.</text></StaffText></voice></Measure><Measure><voice>"
+            "<StaffText><text><sym>coda</sym></text></StaffText></voice></Measure></Staff></Score></museScore>",
+        )
+    port.real_jumps(path, score)
+    with zipfile.ZipFile(path) as archive:
+        root = ET.fromstring(archive.read("song.mscx"))
+    assert [marker.findtext("label") for marker in root.iter("Marker")] == ["verse", "leave", "tail"]
+    jump = root.find(".//Jump")
+    assert jump is not None
+    assert [jump.findtext(tag) for tag in ("jumpTo", "playUntil", "continueAt", "playRepeats")] == [
+        "verse",
+        "leave",
+        "tail",
+        "1",
+    ]
+    assert navigate.expected_order(score) == [1, 2, 1, 2, 3]
+
+
+@pytest.mark.musescore
+@pytest.mark.parametrize("play_repeats", [False, True])
+def test_jump_repeat_policy_matches_musescore(
+    tmp_path: pathlib.Path,
+    *,
+    play_repeats: bool,
+) -> None:
+    score = Score(bars(6), [], [], minor=False)
+    score.bars[0].time, score.bars[0].key = (4, 4), 0
+    for bar, step in zip(score.bars, "CDEFGA", strict=True):
+        bar.voices = [[Event(0.0, [Head(0.0, 0.0, step, 4)], Fraction(4))]]
+    score.bars[0].repeat_start = True
+    score.bars[1].repeat_end = True
+    score.bars[3].da_capo = True
+    score.bars[3].jump_until = "end"
+    score.bars[3].jump_play_repeats = play_repeats
+    score.bars[4].repeat_start = True
+    score.bars[5].repeat_end = True
+    xml, built, unrolled = (tmp_path / name for name in ("song.musicxml", "song.mscz", "unrolled.mscx"))
+    xml.write_text(musicxml.write(score), encoding="utf-8")
+    port.run("-o", str(built), str(xml))
+    port.real_jumps(built, score)
+    launch.mscore(["--unroll-repeats", "-o", str(unrolled), str(built)], 240, check=True)
+    played = [
+        sorted(int(pitch.text or 0) for pitch in measure.findall(".//Note/pitch"))
+        for measure in ET.parse(unrolled).findall("Score/Staff/Measure")
+    ]
+    expected = [navigate.signature(score.bars[number - 1], 0) for number in navigate.expected_order(score)]
+    assert played == expected

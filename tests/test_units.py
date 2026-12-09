@@ -761,6 +761,11 @@ def test_an_import_is_rebuilt_when_what_it_came_from_changes(
     style.write_text("<Style>2</Style>", encoding="utf-8")
     assert port.imported(score, tmp_path, "x", style, clear=False) != first
     assert len(made) == 2
+    score.bars.append(bar(1, da_capo=True, jump_until="end"))
+    plain = port.imported(score, tmp_path, "x", style, clear=False)
+    score.bars[0].jump_play_repeats = True
+    assert port.imported(score, tmp_path, "x", style, clear=False) != plain
+    assert len(made) == 4
 
 
 def test_a_staff_whose_line_pair_rounds_short_is_still_found() -> None:

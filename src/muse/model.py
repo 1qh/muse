@@ -150,12 +150,17 @@ class Bar:
     segno: bool = False
     segno_label: str = "segno"
     coda: bool = False
+    coda_label: str = "codab"
     to_coda: bool = False
+    to_coda_label: str = "coda"
     dal_segno: bool = False
     da_capo: bool = False
     jump_to: str = "segno"
     jump_until: str | None = None
+    jump_continue: str | None = None
+    jump_play_repeats: bool = False
     fine: bool = False
+    fine_label: str = "fine"
     unprinted: set[str] = dataclasses.field(default_factory=set)
     rehearsal: list[str] = dataclasses.field(default_factory=list)
     tempo: tuple[str, float] | None = None

@@ -554,6 +554,7 @@ def decode(path: pathlib.Path) -> Score:
     with tempfile.TemporaryDirectory(prefix="writerfile-") as folder:
         root = export(path, pathlib.Path(folder))
     score = read(root, path.name)
+    native_routes(path, score)
     words = change_words(path)
     for bar in score.bars:
         texts = words.get(bar.number, [])
@@ -590,3 +591,51 @@ def change_words(path: pathlib.Path) -> dict[int, list[str]]:
             text = change.find("text")
             found.setdefault(number, []).append("".join(text.itertext()).strip() if text is not None else "")
     return found
+
+
+def native_routes(path: pathlib.Path, score: Score) -> None:
+    """Read marker labels and jump playback properties from the native score, never its printed words.
+
+    Raises:
+        WriterFileError: The native lead staff has another measure count or multiple jumps in one measure.
+
+    """
+    with zipfile.ZipFile(path) as archive:
+        name = next(n for n in archive.namelist() if n.endswith(".mscx") and "/" not in n)
+        root = ET.fromstring(escaped_ampersands(archive.read(name).decode("utf-8")))
+    staff = root.find("Score/Staff")
+    measures = [] if staff is None else staff.findall("Measure")
+    if len(measures) != len(score.bars):
+        msg = f"{path.name}: native lead staff has {len(measures)} measures against {len(score.bars)}"
+        raise WriterFileError(msg)
+    targets = {node.findtext("jumpTo") for measure in measures for node in measure.iter("Jump")}
+    continuations = {node.findtext("continueAt") for measure in measures for node in measure.iter("Jump")}
+    ends = {node.findtext("playUntil") for measure in measures for node in measure.iter("Jump")}
+    stops = {
+        node.findtext("playUntil")
+        for measure in measures
+        for node in measure.iter("Jump")
+        if not bool(node.findtext("continueAt"))
+    }
+    for bar, measure in zip(score.bars, measures, strict=True):
+        bar.segno = bar.coda = bar.to_coda = bar.fine = bar.dal_segno = bar.da_capo = False
+        for marker in measure.iter("Marker"):
+            label = marker.findtext("label", "")
+            if label == "segno" or label in targets:
+                bar.segno, bar.segno_label = True, label
+            elif label == "codab" or label in continuations:
+                bar.coda, bar.coda_label = True, label
+            elif label == "fine" or label in stops:
+                bar.fine, bar.fine_label = True, label
+            elif label == "coda" or label in ends:
+                bar.to_coda, bar.to_coda_label = True, label
+        jumps = list(measure.iter("Jump"))
+        if len(jumps) > 1:
+            msg = f"{path.name}: bar {bar.number} holds {len(jumps)} jumps"
+            raise WriterFileError(msg)
+        for jump in jumps:
+            bar.jump_to = jump.findtext("jumpTo", "")
+            bar.da_capo, bar.dal_segno = bar.jump_to == "start", bar.jump_to != "start"
+            bar.jump_until = jump.findtext("playUntil") or None
+            bar.jump_continue = jump.findtext("continueAt", "")
+            bar.jump_play_repeats = jump.findtext("playRepeats", "0") == "1"

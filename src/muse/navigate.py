@@ -5,6 +5,7 @@ usage: python -m muse.navigate <sources> <sheets> <work>
 
 from __future__ import annotations
 
+import dataclasses
 import pathlib
 import sys
 import xml.etree.ElementTree as ET
@@ -21,7 +22,42 @@ if TYPE_CHECKING:
 WALK_STEP_LIMIT = 5000
 
 
-def jump_target(bar: Bar, segnos: dict[str, int]) -> int | None:
+@dataclasses.dataclass
+class JumpPass:
+    """The active jump's end, continuation, repeat policy and departure bar."""
+
+    ending: str | None = None
+    continuation: str | None = None
+    play_repeats: bool = False
+    departure: int | None = None
+
+    @property
+    def skip_repeats(self) -> bool:
+        return self.ending is not None and not self.play_repeats
+
+    def take(self, bar: Bar, passed: set[int]) -> None:
+        self.departure = bar.number
+        self.ending = bar.jump_until or "any"
+        self.continuation = bar.jump_continue
+        self.play_repeats = bar.jump_play_repeats
+        if self.play_repeats:
+            passed.clear()
+
+    def finish(self) -> None:
+        self.ending = None
+        self.play_repeats = False
+
+    def release(self, bar: Bar) -> None:
+        if bar.number == self.departure and self.ending in {"end", "any"}:
+            self.finish()
+
+    def coda_at(self, bar: Bar, codas: dict[str, int]) -> int | None:
+        if bar.to_coda and self.ending in {bar.to_coda_label, "any"}:
+            return codas.get(self.continuation if self.continuation is not None else "codab")
+        return None
+
+
+def jump_target(bar: Bar, segnos: dict[str, list[int]]) -> int | None:
     """Find where a bar's jump lands: bar 1 for D.C., its labelled segno for D.S.
 
     Returns:
@@ -31,12 +67,27 @@ def jump_target(bar: Bar, segnos: dict[str, int]) -> int | None:
     if bar.da_capo:
         return 1
     if bar.dal_segno:
-        return segnos.get(bar.jump_to)
+        candidates = segnos.get(bar.jump_to, [])
+        return next((number for number in reversed(candidates) if number <= bar.number), None)
     return None
 
 
+def segno_targets(bars: list[Bar]) -> dict[str, list[int]]:
+    """Index every segno by label without discarding duplicate destinations.
+
+    Returns:
+        The bar numbers under each label, in score order.
+
+    """
+    segnos: dict[str, list[int]] = {}
+    for bar in bars:
+        if bar.segno:
+            segnos.setdefault(bar.segno_label, []).append(bar.number)
+    return segnos
+
+
 def expected_order(score: Score) -> list[int]:
-    """Walk bar numbers by the signs alone: repeats, voltas, then D.S. and To Coda without repeats.
+    """Walk bar numbers by labelled signs and each jump's repeat setting.
 
     Returns:
         The bar numbers in playing order.
@@ -51,10 +102,10 @@ def expected_order(score: Score) -> list[int]:
     i = 1
     repeat_from = 1
     passed: set[int] = set()
-    ending: str | None = None
+    state = JumpPass()
     taken: set[int] = set()
-    coda = next((b.number for b in bars if b.coda), None)
-    segnos = {b.segno_label: b.number for b in reversed(bars) if b.segno}
+    codas = {b.coda_label: b.number for b in reversed(bars) if b.coda}
+    segnos = segno_targets(bars)
     guard = 0
     while i <= len(bars):
         guard += 1
@@ -64,25 +115,29 @@ def expected_order(score: Score) -> list[int]:
         bar = by_number[i]
         if bar.repeat_start:
             repeat_from = i
-        if bar.volta == "1" and (ending is not None or repeat_from in passed):
+        if bar.volta == "1" and (state.skip_repeats or repeat_from in passed):
             while not by_number[i].repeat_end:
                 i += 1
             i += 1
             continue
         order.append(i)
-        if ending in {"fine", "any"} and bar.fine:
+        if bar.fine and state.ending in {bar.fine_label, "any"}:
             return order
-        if ending in {"coda", "any"} and bar.to_coda and coda is not None:
-            i, ending = coda, None
+        coda = state.coda_at(bar, codas)
+        if coda is not None:
+            i = coda
+            state.finish()
             continue
-        if bar.repeat_end and ending is None and repeat_from not in passed:
+        state.release(bar)
+        if bar.repeat_end and not state.skip_repeats and repeat_from not in passed:
             passed.add(repeat_from)
             i = repeat_from
             continue
         target = jump_target(bar, segnos)
         if target is not None and i not in taken:
             taken.add(i)
-            ending, i = bar.jump_until or "any", target
+            state.take(bar, passed)
+            i = target
             continue
         i += 1
     return order
