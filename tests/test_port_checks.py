@@ -1,6 +1,7 @@
 """Checks on a built sheet that need no MuseScore."""
 
 import pathlib
+import xml.etree.ElementTree as ET
 import zipfile
 
 import pymupdf
@@ -195,3 +196,13 @@ def test_a_jump_sign_dipping_into_its_own_staff_belongs_to_that_line(
     path = tmp_path / "dip.pdf"
     doc.save(path)
     assert pdfcheck.sign_row_problems(path) == []
+
+
+def test_timed_elements_start_after_the_attributes_wherever_they_sit() -> None:
+    """An opening repeat barline before the attributes keeps timed chords after the divisions they need."""
+    opening = ET.fromstring("<measure><barline/><attributes><divisions>48</divisions></attributes><note/></measure>")
+    assert port.after_attributes(opening) == 2
+    plain = ET.fromstring("<measure><attributes/><note/></measure>")
+    assert port.after_attributes(plain) == 1
+    bare = ET.fromstring("<measure><note/></measure>")
+    assert port.after_attributes(bare) == 0

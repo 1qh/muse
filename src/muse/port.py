@@ -646,6 +646,20 @@ IMPORTS: dict[str, threading.Lock] = {}
 IMPORTS_LOCK = threading.Lock()
 
 
+def after_attributes(measure: ET.Element) -> int:
+    """Find the index right after a measure's attributes, where a timed element may start.
+
+    An offset before the divisions are known reads as beat 1, and the attributes need not be the measure's 1st
+    child (an opening repeat barline comes first).
+
+    Returns:
+        The index after the attributes, or 0 for a measure without any.
+
+    """
+    attributes = measure.find("attributes")
+    return list(measure).index(attributes) + 1 if attributes is not None else 0
+
+
 def _timed_directions(measure: ET.Element, texts: list[Text]) -> None:
     for text in texts:
         if not isinstance(text, TimedText) or not musicxml.words(text):
@@ -659,8 +673,7 @@ def _timed_directions(measure: ET.Element, texts: list[Text]) -> None:
         offset = ET.Element("offset")
         offset.text = str(int(text.onset * musicxml.DIV))
         direction.insert(len(direction.findall("direction-type")), offset)
-        at = 1 if measure.find("attributes") is not None else 0
-        measure.insert(at, direction)
+        measure.insert(after_attributes(measure), direction)
 
 
 def _timed_xml(score: Score, text: str) -> str:
@@ -672,7 +685,7 @@ def _timed_xml(score: Score, text: str) -> str:
             continue
         for harmony in measure.findall("harmony"):
             measure.remove(harmony)
-        at = 1 if measure.find("attributes") is not None else 0
+        at = after_attributes(measure)
         for chord in sorted(bar.chords, key=lambda chord: chord.x):
             if isinstance(chord, TimedChord):
                 measure.insert(at, ET.fromstring(musicxml.harmony(chord, chord.onset)))
