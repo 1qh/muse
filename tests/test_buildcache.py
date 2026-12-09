@@ -268,6 +268,7 @@ def test_a_build_installs_the_extension_before_any_song_starts_a_server(
 ) -> None:
     """A served MuseScore reads its extensions at start, so one started first never finds a fresh install."""
     order: list[str] = []
+    monkeypatch.setenv("MUSE_BUILD_STATE", str(tmp_path / "state"))
     monkeypatch.setattr(build.launch, "mscore_command", lambda: "mscore")
     monkeypatch.setattr(build.launch, "tool_answers", lambda _command: True)
     monkeypatch.setattr(build.port, "require_font", lambda: None)

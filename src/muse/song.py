@@ -14,7 +14,7 @@ import pymupdf
 
 from muse import audio, bravura, leland, orchestral, symbolfont, writerfile
 from muse.audio import TimedChord
-from muse.model import Bar, Orchestra, Score, UnknownEncodingError, is_jump
+from muse.model import Orchestra, Score, UnknownEncodingError, is_jump
 from muse.smufl import PRIVATE_USE
 
 MAJOR = {
@@ -244,7 +244,8 @@ CORRECTIONS_FILE = "corrections.json"
 UNPRINTED_SIGNS = frozenset({"coda", "fine"})
 
 
-def _unprinted_sign(bar: Bar, entry: dict[str, object], where: str) -> None:
+def _unprinted_sign(score: Score, entry: dict[str, object], where: str) -> None:
+    bar = score.bars[int(str(entry["bar"])) - 1]
     sign = str(entry["sign"])
     if sign not in UNPRINTED_SIGNS:
         msg = f"{where}: the sign {sign!r} is none the model carries unprinted"
@@ -253,7 +254,8 @@ def _unprinted_sign(bar: Bar, entry: dict[str, object], where: str) -> None:
     bar.unprinted.add(sign)
 
 
-def _chord_onset(bar: Bar, entry: dict[str, object], where: str) -> None:
+def _chord_onset(score: Score, entry: dict[str, object], where: str) -> None:
+    bar = score.bars[int(str(entry["bar"])) - 1]
     index, onset = int(str(entry["index"])), Fraction(str(entry["onset"]))
     if not 0 <= index < len(bar.chords) or not 0 <= onset < bar.length:
         msg = f"{where}: chord {index} of {len(bar.chords)} to onset {onset} in a bar of {bar.length}"
@@ -266,7 +268,24 @@ def _chord_onset(bar: Bar, entry: dict[str, object], where: str) -> None:
     bar.chords.sort(key=lambda item: item.x)
 
 
-CORRECTIONS = {"sign": _unprinted_sign, "chord-onset": _chord_onset}
+def _jump_target(score: Score, entry: dict[str, object], where: str) -> None:
+    number = int(str(entry["segno"]))
+    if not 1 <= number <= len(score.bars) or not score.bars[number - 1].segno:
+        msg = f"{where}: segno bar {number} holds no segno"
+        raise SongRefusedError(msg)
+    bar = score.bars[int(str(entry["bar"])) - 1]
+    if not bar.dal_segno or bar.da_capo:
+        msg = f"{where}: jump-target requires a D.S. jump"
+        raise SongRefusedError(msg)
+    target = score.bars[number - 1]
+    occupied = {other.segno_label for other in score.bars if other.segno and other is not target}
+    label = target.segno_label if target.segno_label.startswith(f"segno-bar-{number}") else f"segno-bar-{number}"
+    while label in occupied:
+        label += "-target"
+    target.segno_label = bar.jump_to = label
+
+
+CORRECTIONS = {"sign": _unprinted_sign, "chord-onset": _chord_onset, "jump-target": _jump_target}
 
 
 def apply_corrections(path: pathlib.Path, score: Score) -> None:
@@ -285,7 +304,7 @@ def apply_corrections(path: pathlib.Path, score: Score) -> None:
         if kind not in CORRECTIONS or not 1 <= number <= len(score.bars):
             msg = f"{where}: a {kind!r} correction, of {len(score.bars)} bars"
             raise SongRefusedError(msg)
-        CORRECTIONS[kind](score.bars[number - 1], entry, where)
+        CORRECTIONS[kind](score, entry, where)
 
 
 def settle_jump_ends(score: Score) -> None:

@@ -5,6 +5,12 @@ import pathlib
 import pytest
 
 
+@pytest.fixture(autouse=True)
+def trial_build_state(tmp_path: pathlib.Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Give every test its own build records folder: a test run is a trial, never the published records."""
+    monkeypatch.setenv("MUSE_BUILD_STATE", str(tmp_path / "trial-state"))
+
+
 @pytest.fixture
 def private_env(tmp_path: pathlib.Path, monkeypatch: pytest.MonkeyPatch) -> pathlib.Path:
     """Provide the private lists and build records without relying on the shell.

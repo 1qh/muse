@@ -1,5 +1,6 @@
 """Jumps: every jump the model holds is written as a word the import keeps and read back as MuseScore's own element."""
 
+import json
 import pathlib
 import xml.etree.ElementTree as ET
 import zipfile
@@ -7,13 +8,98 @@ from fractions import Fraction
 
 import pytest
 
-from muse import jumps, launch, musicxml, navigate, port, writerfile
+from muse import jumps, launch, musicxml, navigate, port, song, writerfile
 from muse.audio import TimedChord
 from muse.model import Bar, Event, Head, Score
 
 
 def bars(count: int) -> list[Bar]:
     return [Bar(number, 0, 0.0, 1.0, Fraction(4)) for number in range(1, count + 1)]
+
+
+def correct_targets(tmp_path: pathlib.Path, score: Score, targets: list[tuple[int, int]]) -> None:
+    entries = [
+        {"bar": number, "kind": "jump-target", "segno": target, "evidence": "numbered signs and measured route"}
+        for number, target in targets
+    ]
+    (tmp_path / "corrections.json").write_text(json.dumps({"song-C": entries}), encoding="utf-8")
+    song.apply_corrections(tmp_path / "song-C.mscz", score)
+
+
+@pytest.mark.musescore
+def test_jump_target_corrections_reach_distinct_segnos_in_model_and_musescore(tmp_path: pathlib.Path) -> None:
+    score = Score(bars(6), [], [], minor=False)
+    score.bars[0].time, score.bars[0].key = (4, 4), 0
+    for bar, step in zip(score.bars, "CDEFGA", strict=True):
+        bar.voices = [[Event(0.0, [Head(0.0, 0.0, step, 4)], Fraction(4))]]
+    score.bars[0].segno = score.bars[2].segno = True
+    score.bars[1].fine = True
+    score.bars[3].dal_segno, score.bars[3].jump_until = True, "end"
+    score.bars[5].dal_segno, score.bars[5].jump_until = True, "fine"
+    correct_targets(tmp_path, score, [(4, 3), (6, 1)])
+    assert score.bars[0].segno_label != score.bars[2].segno_label
+    assert score.bars[3].jump_to == score.bars[2].segno_label
+    assert score.bars[5].jump_to == score.bars[0].segno_label
+    expected = [1, 2, 3, 4, 3, 4, 5, 6, 1, 2]
+    assert navigate.expected_order(score) == expected
+    xml, built, unrolled = (tmp_path / name for name in ("song.musicxml", "song.mscz", "unrolled.mscx"))
+    xml.write_text(musicxml.write(score), encoding="utf-8")
+    port.run("-o", str(built), str(xml))
+    port.real_jumps(built, score)
+    with zipfile.ZipFile(built) as archive:
+        root = ET.fromstring(archive.read("song.mscx"))
+    assert [marker.findtext("label") for marker in root.iter("Marker") if marker.findtext("label") != "fine"] == [
+        score.bars[0].segno_label,
+        score.bars[2].segno_label,
+    ]
+    assert [jump.findtext("jumpTo") for jump in root.iter("Jump")] == [
+        score.bars[3].jump_to,
+        score.bars[5].jump_to,
+    ]
+    launch.mscore(["--unroll-repeats", "-o", str(unrolled), str(built)], 240, check=True)
+    played = [
+        sorted(int(pitch.text or 0) for pitch in measure.findall(".//Note/pitch"))
+        for measure in ET.parse(unrolled).findall("Score/Staff/Measure")
+    ]
+    assert played == [navigate.signature(score.bars[number - 1], 0) for number in expected]
+
+
+@pytest.mark.parametrize("target", [0, 2, 7])
+def test_jump_target_refuses_a_missing_segno_by_name(tmp_path: pathlib.Path, target: int) -> None:
+    score = Score(bars(6), [], [])
+    score.bars[0].segno = True
+    score.bars[5].dal_segno = True
+    with pytest.raises(song.SongRefusedError, match=rf"song-C bar 6: segno bar {target} holds no segno"):
+        correct_targets(tmp_path, score, [(6, target)])
+
+
+def test_jump_target_refuses_a_bar_without_a_ds_jump(tmp_path: pathlib.Path) -> None:
+    score = Score(bars(2), [], [])
+    score.bars[0].segno = True
+    with pytest.raises(song.SongRefusedError, match=r"song-C bar 2: jump-target requires a D.S. jump"):
+        correct_targets(tmp_path, score, [(2, 1)])
+
+
+def test_jump_target_labels_avoid_native_collisions_and_allow_shared_targets(tmp_path: pathlib.Path) -> None:
+    score = Score(bars(6), [], [])
+    score.bars[0].segno = score.bars[1].segno = True
+    score.bars[1].segno_label = "segno-bar-1"
+    score.bars[4].dal_segno = score.bars[5].dal_segno = True
+    correct_targets(tmp_path, score, [(5, 1), (6, 1)])
+    assert score.bars[0].segno_label == "segno-bar-1-target"
+    assert score.bars[4].jump_to == score.bars[5].jump_to == score.bars[0].segno_label
+    assert score.bars[1].segno_label == "segno-bar-1"
+
+
+def test_jump_target_keeps_shared_labels_when_another_correction_frees_a_collision(tmp_path: pathlib.Path) -> None:
+    score = Score(bars(6), [], [])
+    score.bars[0].segno = score.bars[1].segno = True
+    score.bars[1].segno_label = "segno-bar-1"
+    for bar in score.bars[3:]:
+        bar.dal_segno = True
+    correct_targets(tmp_path, score, [(4, 1), (5, 2), (6, 1)])
+    assert score.bars[0].segno_label == score.bars[3].jump_to == score.bars[5].jump_to == "segno-bar-1-target"
+    assert score.bars[1].segno_label == score.bars[4].jump_to == "segno-bar-2"
 
 
 @pytest.mark.parametrize(
