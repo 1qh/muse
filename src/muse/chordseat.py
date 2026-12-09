@@ -573,7 +573,7 @@ def _line_start(
         *(
             end
             for end, y, middle in marks.signs_here
-            if above + space * 4 < y <= staff_top + 1 and opening < middle <= (opening + bars[0]) / 2
+            if above + space * 4 < y <= staff_top + 1 and row[0]["x"] <= middle <= (opening + bars[0]) / 2
         ),
     ])
     return start, opening

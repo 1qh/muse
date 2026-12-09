@@ -13,12 +13,16 @@ function chords() {
     return found
 }
 
+function printedSign(element) {
+    return element.visible && element.bbox && (element.type === Element.MARKER || element.type === Element.JUMP)
+}
+
 function start(measure) {
     // where a bar's beat-1 chord starts: its opening, and past any sign printed there
     var edge = opening(measure)
     var owned = measure.elements
     for (var m = 0; owned && m < owned.length; m++) {
-        if (owned[m].type === Element.MARKER && owned[m].bbox && owned[m].pagePos.x - owned[m].offsetX <= measure.pagePos.x + 4) {  // at its bar's start before any shift clear of the bar number
+        if (printedSign(owned[m]) && owned[m].type === Element.MARKER && owned[m].pagePos.x - owned[m].offsetX <= measure.pagePos.x + 4) {  // at its bar's start before any shift clear of the bar number
             edge = Math.max(edge, owned[m].pagePos.x + owned[m].bbox.x + owned[m].bbox.width + BOX_PAD)  // past the sign's drawn box, never only its glyph; the measured chord corrections place it exactly
         }
     }
@@ -189,7 +193,7 @@ function signsOf() {
         var owned = m.elements
         for (var i = 0; owned && i < owned.length; i++) {
             var e = owned[i]
-            if ((e.type !== Element.MARKER && e.type !== Element.JUMP) || !e.bbox) continue
+            if (!printedSign(e)) continue
             var x = e.pagePos.x + e.bbox.x - BOX_PAD
             if (e.type === Element.MARKER && e.pagePos.x - e.offsetX <= m.pagePos.x + 4) continue
             var key = lineKey(m)
@@ -390,7 +394,7 @@ function clearOpeningSigns() {
         var signOffset = opens ? OPENING_SIGN_SHIFT : 0
         for (var i = 0; owned && i < owned.length; i++) {
             var e = owned[i]
-            if (e.type !== Element.MARKER || !e.bbox) continue
+            if (!printedSign(e) || e.type !== Element.MARKER) continue
             var atStart = e.pagePos.x - e.offsetX <= m.pagePos.x + 4
             if (atStart) {
                 e.offsetX = signOffset
@@ -415,7 +419,7 @@ function clearOpeningSigns() {
         var barEnd = bar.pagePos.x + bar.bbox.width
         for (var k = 0; held && k < held.length; k++) {
             var sign = held[k]
-            if ((sign.type !== Element.MARKER && sign.type !== Element.JUMP) || !sign.bbox) continue
+            if (!printedSign(sign)) continue
             if (sign.pagePos.x - sign.offsetX <= bar.pagePos.x + 4) continue  // a sign opening its bar
             var over = sign.pagePos.x + sign.bbox.x + sign.bbox.width + REACH - barEnd
             if (over > 0) moving.push({ sign: sign, over: over, y: sign.pagePos.y })
@@ -552,7 +556,7 @@ function raiseText(all) {
         var owned = signBar.elements
         for (var s = 0; owned && s < owned.length; s++) {
             var sign = owned[s]
-            if ((sign.type !== Element.MARKER && sign.type !== Element.JUMP) || !sign.bbox) continue
+            if (!printedSign(sign)) continue
             var signKey = lineKey(signBar)
             if (!placed[signKey]) placed[signKey] = []
             placed[signKey].push({ x0: sign.pagePos.x + sign.bbox.x - REACH, x1: sign.pagePos.x + sign.bbox.x + sign.bbox.width + REACH, top: sign.pagePos.y + sign.bbox.y - REACH })

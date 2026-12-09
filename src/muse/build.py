@@ -239,6 +239,16 @@ def free_workers(count: int, cores: int | None = None) -> int:
     return max(1, min(count, port.MAX_WORKERS, cores))
 
 
+def worker_slots(workers: int) -> int:
+    """Keep each worker within both its core share and the configured launch cap.
+
+    Returns:
+        The worker's maximum simultaneous launches.
+
+    """
+    return min(launch.slots(), max(1, (os.cpu_count() or 1) // workers))
+
+
 PRIORITY = "PRIORITY.txt"
 
 
@@ -729,7 +739,7 @@ def main() -> None:
     refused: list[str] = []
     blocked: list[str] = []
     workers = free_workers(len(sources))
-    os.environ[launch.SLOTS_VARIABLE] = str(max(1, (os.cpu_count() or 1) // workers))
+    os.environ[launch.SLOTS_VARIABLE] = str(worker_slots(workers))
     layout.install_extension()
     _run(
         sources,

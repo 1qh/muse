@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import copy
 import dataclasses
 import json
 import operator
@@ -297,7 +298,66 @@ def _text_run(score: Score, entry: dict[str, object], where: str) -> None:
     text.runs[index] = after, bold, italic
 
 
-CORRECTIONS = {"sign": _unprinted_sign, "chord-onset": _chord_onset, "jump-target": _jump_target, "text-run": _text_run}
+ROUTE_FLAGS = frozenset({"jump_play_repeats", "segno", "coda", "to_coda", "fine"})
+ROUTE_LABELS = frozenset({"segno_label", "coda_label", "to_coda_label", "fine_label", "jump_to"})
+
+
+def _route(score: Score, entry: dict[str, object], where: str) -> None:
+    bar = score.bars[int(str(entry["bar"])) - 1]
+    fields = entry.get("fields")
+    if not isinstance(fields, dict) or not fields:
+        msg = f"{where}: route requires nonempty fields"
+        raise SongRefusedError(msg)
+    for field, value in fields.items():
+        if not (
+            (field in ROUTE_FLAGS and isinstance(value, bool))
+            or (field in ROUTE_LABELS and isinstance(value, str) and value.strip())
+        ):
+            msg = f"{where}: invalid route field {field!r}: {value!r}"
+            raise SongRefusedError(msg)
+    for field, value in fields.items():
+        setattr(bar, field, value)
+
+
+def _ending(score: Score, entry: dict[str, object], where: str) -> None:
+    departure = score.bars[int(str(entry["bar"])) - 1]
+    exit_bar, cadence = int(str(entry["exit"])), int(str(entry["cadence"]))
+    if not departure.dal_segno or not 1 <= exit_bar <= len(score.bars) or not 1 <= cadence <= len(score.bars):
+        msg = f"{where}: ending requires a D.S. departure, an exit and a cadence within the score"
+        raise SongRefusedError(msg)
+    label = f"ending-{len(score.bars) + 1}"
+    occupied = {
+        getattr(bar, f"{sign}_label")
+        for bar in score.bars
+        for sign in ("segno", "coda", "to_coda", "fine")
+        if getattr(bar, sign)
+    }
+    if collision := occupied & {label, f"{label}-exit"}:
+        msg = f"{where}: ending label {sorted(collision)!r} already exists"
+        raise SongRefusedError(msg)
+    final = copy.deepcopy(score.bars[cadence - 1])
+    final.number = len(score.bars) + 1
+    for field in ("repeat_start", "repeat_end", "segno", "to_coda", "fine", "dal_segno", "da_capo", "volta_stop"):
+        setattr(final, field, False)
+    final.volta = None
+    final.unprinted = {"coda"}
+    final.coda, final.coda_label = True, label
+    final.final, final.new_system, final.source_line = True, False, False
+    score.bars[-1].final = False
+    score.bars[exit_bar - 1].to_coda = True
+    score.bars[exit_bar - 1].to_coda_label = f"{label}-exit"
+    departure.jump_until, departure.jump_continue = f"{label}-exit", label
+    score.bars.append(final)
+
+
+CORRECTIONS = {
+    "sign": _unprinted_sign,
+    "chord-onset": _chord_onset,
+    "jump-target": _jump_target,
+    "text-run": _text_run,
+    "route": _route,
+    "ending": _ending,
+}
 
 
 def apply_corrections(path: pathlib.Path, score: Score) -> None:

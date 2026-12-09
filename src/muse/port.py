@@ -310,7 +310,9 @@ def must_start_line(bar: Bar, previous: Bar | None) -> bool:
         Whether a section mark or a lyric label starts a new block of lines here.
 
     """
-    return previous is None or bool(bar.rehearsal or bar.segno or bar.coda or previous.final or piano.label_of(bar))
+    return previous is None or bool(
+        bar.rehearsal or bar.segno or (bar.coda and "coda" not in bar.unprinted) or previous.final or piano.label_of(bar),
+    )
 
 
 def sections(score: Score) -> list[list[int]]:
