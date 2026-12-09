@@ -23,11 +23,14 @@ EOF
 }
 status=0
 printf '%s\n' "${songs}" | xargs sh "${here}/time-songs.sh" "${sources}" "${scratch}" || status=1
-printf '%s\n' "${songs}" | while IFS= read -r song; do
+while IFS= read -r song; do
   if (cd "${repo}" && .venv/bin/python tools/same_sheets.py "${published}" "${scratch}/${song}/sheets" "${song}") < /dev/null > /dev/null; then
     echo "${song} same"
   else
-    echo "${song} differs"
+    echo "${song} sheet comparison failed"
+    status=1
   fi
-done
+done << EOF
+${songs}
+EOF
 exit "${status}"

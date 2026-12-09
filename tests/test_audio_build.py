@@ -195,7 +195,9 @@ def test_child_gates_the_audio_song_and_refuses_missing_or_failed_evidence(
             build.child_main(source, stage, work, source.parent)
         assert refused.value.code == build.CHILD_REFUSED_EXIT
         assert (work / "Night-Song-refusal.txt").read_text(encoding="utf-8") == (
-            "audio comparison failed" if verdict else "no audio verdict recorded"
+            "Night-Song: child gate failed: audio comparison failed"
+            if verdict
+            else "Night-Song: child gate failed: no verdict recorded"
         )
 
 

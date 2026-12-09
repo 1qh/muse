@@ -684,6 +684,9 @@ def require_serve(command: str | None = None) -> None:
         stdin=subprocess.DEVNULL,
         text=True,
     )
+    if shown.returncode:
+        msg = f"{found}: serve capability check failed: --help exited {shown.returncode}"
+        raise RuntimeError(msg)
     if SERVE_FLAG not in shown.stdout:
         msg = f"{found} has no {SERVE_FLAG}: install the fork's MuseScore (1qh/MuseScore)"
         raise RuntimeError(msg)

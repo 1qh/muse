@@ -488,16 +488,17 @@ def unexpected_reason(stderr: bytes) -> str:
 
 
 def _child_gate(src: pathlib.Path, stage: pathlib.Path, work: pathlib.Path, gated_from: pathlib.Path) -> None:
-    """Gate the staged song and require a successful audio verdict.
+    """Gate the staged song and require a successful verdict.
 
     Raises:
-        RuntimeError: The audio verdict is missing or reports failures.
+        RuntimeError: The song verdict is missing or reports failures.
 
     """
     name = _source_name(src)
     verdicts = gate.verdicts(gated_from, stage, work, (name,))
-    if src.suffix == ".audio" and (failures := verdicts.get(name, ["no audio verdict recorded"])):
-        raise RuntimeError("; ".join(failures))
+    if failures := verdicts.get(name, ["no verdict recorded"]):
+        msg = f"{name}: child gate failed: {'; '.join(failures)}"
+        raise RuntimeError(msg)
 
 
 def _child_build(src: pathlib.Path, stage: pathlib.Path, work: pathlib.Path, gated_from: pathlib.Path | None) -> None:

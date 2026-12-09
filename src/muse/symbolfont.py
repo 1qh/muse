@@ -26,6 +26,7 @@ from muse.model import (
     settle_staves,
 )
 
+LAYOUT_SPACING = {0x20: "space: layout spacing, not a musical event"}
 HEADS = {
     0xF0CF: ("black", "down"),
     0xF0F6: ("black", "up"),
@@ -78,7 +79,7 @@ ORCHESTRAL_GLYPHS = {
 }
 KNOWN_GLYPHS = (
     frozenset((
-        0x20,
+        *LAYOUT_SPACING,
         0x23,
         TEMPO_EIGHTH,
         DOUBLE_TOP,

@@ -191,25 +191,43 @@ def test_every_change_of_bar_length_prints_its_time_signature() -> None:
     assert not silent
 
 
-def printed_line_starts(path: pathlib.Path) -> list[int]:
+def printed_rows(path: pathlib.Path) -> list[tuple[int, float, int]]:
     """Read the bar numbers a source prints at the left of each line, in reading order.
 
     Returns:
-        The printed bar numbers, sorted by page and height.
+        Each printed bar number with its page and height, sorted.
 
     """
     found = []
     document = pymupdf.open(path)
     for at in range(len(document)):
         page = document[at]
+        rules = [
+            (min(item[1].x, item[2].x), item[1].y)
+            for drawing in page.get_drawings()
+            for item in drawing["items"]
+            if item[0] == "l" and abs(item[1].y - item[2].y) < 0.1 and abs(item[1].x - item[2].x) > 20
+        ]
         for block in page.get_text("dict")["blocks"]:
             for line in block.get("lines", []):
                 found += [
                     (at, span["origin"][1], int(span["text"]))
                     for span in line["spans"]
-                    if span["font"] == "Edwin-Italic" and span["text"].strip().isdigit() and span["origin"][0] < 60
+                    if span["font"] == "Edwin-Italic"
+                    and span["text"].strip().isdigit()
+                    and any(abs(left - span["origin"][0]) < 2 and 0 < y - span["origin"][1] < 12 for left, y in rules)
                 ]
-    return [number for _, _, number in sorted(found)]
+    return sorted(found)
+
+
+def printed_line_starts(path: pathlib.Path) -> list[int]:
+    """Read the bar numbers printed at each system's left edge.
+
+    Returns:
+        The printed line starts in page order.
+
+    """
+    return [number for _, _, number in printed_rows(path)]
 
 
 def test_every_leland_source_starts_its_lines_on_the_printed_bar_numbers() -> None:
@@ -264,7 +282,10 @@ def test_every_leland_source_decodes_each_printed_repeat_barline_once() -> None:
     wrong = {}
     for path in sources:
         printed = 0
-        for page in pymupdf.open(path):
+        rows = printed_rows(path)
+        document = pymupdf.open(path)
+        for page_number in range(len(document)):
+            page = document[page_number]
             dots = sorted(
                 (c["origin"][0], c["origin"][1])
                 for block in page.get_text("rawdict")["blocks"]
@@ -273,10 +294,11 @@ def test_every_leland_source_decodes_each_printed_repeat_barline_once() -> None:
                 for c in span["chars"]
                 if ord(c["c"]) == leland.REPEAT_DOT
             )
-            barlines: list[tuple[float, float]] = []
+            barlines: list[tuple[float, int]] = []
             for x, y in dots:
-                if not any(abs(x - bx) < 2 and abs(y - by) < 120 for bx, by in barlines):
-                    barlines.append((x, y))
+                row = sum(1 for number, top, _ in rows if number == page_number and top < y)
+                if not any(abs(x - bx) < 2 and row == other for bx, other in barlines):
+                    barlines.append((x, row))
             printed += len(barlines)
         bars = decode(path).bars
         decoded = sum(1 for bar in bars if bar.repeat_start) + sum(1 for bar in bars if bar.repeat_end)
@@ -330,14 +352,19 @@ def lyric_spans(path: pathlib.Path) -> list[str]:
             ),
         )
 
-    return [
-        span["text"].strip()
-        for page in pymupdf.open(path)
-        for block in page.get_text("dict")["blocks"]
-        for line in block.get("lines", [])
-        for span in line["spans"]
-        if lyric(span) and len(span["text"].strip()) > 3
-    ]
+    found: list[str] = []
+    document = pymupdf.open(path)
+    for index in range(len(document)):
+        page = document[index]
+        spans = [
+            span for block in page.get_text("dict")["blocks"] for line in block.get("lines", []) for span in line["spans"]
+        ]
+        if any(is_lyric(span["font"]) for span in spans):
+            lines = leland.staff_lines(leland._read_drawings(pdftext.Page(page), index).rules)
+            first_staff = min(leland.staff_tops(sorted({round(y, 1) for y, _, _ in lines})))
+            spans = [span for span in spans if not is_lyric(span["font"]) or span["origin"][1] > first_staff]
+        found.extend(span["text"].strip() for span in spans if lyric(span) and len(span["text"].strip()) > 3)
+    return found
 
 
 def test_every_lyric_hint_reads_under_the_staff_it_is_printed_under() -> None:
@@ -345,19 +372,51 @@ def test_every_lyric_hint_reads_under_the_staff_it_is_printed_under() -> None:
     judged, lost, above = 0, [], []
     for folder in os.environ["MUSE_SOURCES"].split(os.pathsep):
         for path in lead_sheets(pathlib.Path(folder)):
+            score = decode(path)
             texts = [
-                (bar.number, text)
-                for bar in decode(path).bars
+                (bar.number, "".join(run[0] for run in text.runs), text.above)
+                for bar in score.bars
                 for text in [*bar.texts, *(text for staff in bar.others for text in staff.texts)]
+            ]
+            texts += [
+                (
+                    bar.number,
+                    " ".join(event.lyric.text for event in voice if event.lyric is not None),
+                    False,
+                )
+                for bar in score.bars
+                for voices in [bar.voices, *(staff.voices for staff in bar.others)]
+                for voice in voices
             ]
             for lyric in lyric_spans(path):
                 judged += 1
-                found = [(number, text) for number, text in texts if lyric[:12] in "".join(run[0] for run in text.runs)]
+                found = [(number, placed) for number, words, placed in texts if lyric[:12] in words]
                 lost += [] if found else [(path.stem, lyric)]
-                above += [(path.stem, number, lyric) for number, text in found if text.above]
+                above += [(path.stem, number, lyric) for number, placed in found if placed]
     assert judged, "no lyric hint found in any source: the guard would judge nothing"
     assert not lost
     assert not above
+
+
+def boxed_text(pieces: list[tuple[str, bool, float, float]]) -> str:
+    """Join a box's adjacent letter runs, retaining physical word gaps.
+
+    Returns:
+        The printed label.
+
+    """
+    text, end = "", None
+    for word, _, left, right in pieces:
+        if (
+            end is not None
+            and left - end > symbolfont.RUN_SPACE_GAP
+            and not text[-1:].isspace()
+            and not word[:1].isspace()
+        ):
+            text += " "
+        text += word
+        end = right
+    return text.strip()
 
 
 def boxed_labels(path: pathlib.Path) -> list[str]:
@@ -371,20 +430,31 @@ def boxed_labels(path: pathlib.Path) -> list[str]:
     """
     found = []
     for page in pymupdf.open(path):
-        boxes = [d["rect"] for d in page.get_drawings() if 8 < d["rect"].width < 140 and 8 < d["rect"].height < 30]
-        held: dict[int, list[tuple[str, bool]]] = {}
+        boxes = [
+            d["rect"]
+            for d in page.get_drawings()
+            if "".join(item[0] for item in d["items"]) in {"re", "qu"}
+            and 8 < d["rect"].width < 140
+            and 8 < d["rect"].height < 30
+        ]
+        held: dict[int, list[tuple[str, bool, float, float]]] = {}
         for block in page.get_text("dict")["blocks"]:
             for line in block.get("lines", []):
                 for span in line["spans"]:
                     x, y = span["origin"]
                     at = next((n for n, r in enumerate(boxes) if r.x0 - 1 <= x <= r.x1 and r.y0 <= y <= r.y1 + 1), None)
                     if at is not None and span["text"].strip():
-                        held.setdefault(at, []).append((span["text"].strip(), "Bold" in span["font"]))
+                        held.setdefault(at, []).append((
+                            span["text"],
+                            "Bold" in span["font"],
+                            span["bbox"][0],
+                            span["bbox"][2],
+                        ))
         for pieces in held.values():
-            text = " ".join(piece for piece, _ in pieces)
+            text = boxed_text(pieces)
             if (
-                all(bold for _, bold in pieces)
-                and len(text) > 1
+                all(bold for _, bold, _, _ in pieces)
+                and text
                 and not text.rstrip(".").isdigit()
                 and not text.startswith("(")
             ):

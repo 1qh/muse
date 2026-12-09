@@ -227,7 +227,7 @@ def test_a_publishing_child_gates_its_staged_song_and_a_plain_build_does_not(
     gated: list[tuple[pathlib.Path, tuple[str, ...]]] = []
     monkeypatch.setattr(build, "song", lambda *_: None)
     monkeypatch.setattr(build, "song_of", lambda _src: SimpleNamespace(name="Song"))
-    monkeypatch.setattr(build.gate, "verdicts", lambda _src, out, _work, names: gated.append((out, names)) or {})
+    monkeypatch.setattr(build.gate, "verdicts", lambda _src, out, _work, names: gated.append((out, names)) or {"Song": []})
     source = tmp_path / "Song-Am.pdf"
     build.child_main(source, tmp_path / "stage", tmp_path / "work")
     assert gated == []

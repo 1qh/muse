@@ -285,7 +285,19 @@ def _jump_target(score: Score, entry: dict[str, object], where: str) -> None:
     target.segno_label = bar.jump_to = label
 
 
-CORRECTIONS = {"sign": _unprinted_sign, "chord-onset": _chord_onset, "jump-target": _jump_target}
+def _text_run(score: Score, entry: dict[str, object], where: str) -> None:
+    bar = score.bars[int(str(entry["bar"])) - 1]
+    before, after = str(entry["before"]), str(entry["after"])
+    found = [(text, index) for text in bar.texts for index, run in enumerate(text.runs) if run[0] == before]
+    if len(found) != 1 or not after.strip():
+        msg = f"{where}: text-run requires 1 match for {before!r}, found {len(found)}, and nonempty replacement"
+        raise SongRefusedError(msg)
+    text, index = found[0]
+    _, bold, italic = text.runs[index]
+    text.runs[index] = after, bold, italic
+
+
+CORRECTIONS = {"sign": _unprinted_sign, "chord-onset": _chord_onset, "jump-target": _jump_target, "text-run": _text_run}
 
 
 def apply_corrections(path: pathlib.Path, score: Score) -> None:

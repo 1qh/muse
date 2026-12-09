@@ -553,7 +553,7 @@ def styled(
         if count != 1:
             msg = f"style has no single {tag}"
             raise RuntimeError(msg)
-    for tag, setting in (overrides or {}).items():
+    for tag, setting in {"minVerticalDistance": chordseat.LINE_TEXT_CLEAR + 1.0, **(overrides or {})}.items():
         text, count = re.subn(rf"<{tag}>[^<]*</{tag}>", f"<{tag}>{setting}</{tag}>", text)
         if count > 1:
             msg = f"style holds {tag} {count} times"

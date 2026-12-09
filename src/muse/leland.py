@@ -3,12 +3,15 @@
 from __future__ import annotations
 
 import dataclasses
+import functools
 import operator
+import pathlib
 import re
+from copy import deepcopy
 from fractions import Fraction
 from typing import TYPE_CHECKING
 
-from muse import pdftext
+from muse import launch, pdftext, writerfile
 from muse.model import (
     LETTERS,
     Bar,
@@ -25,21 +28,47 @@ from muse.model import (
 )
 from muse.model import Staff as ModelStaff
 from muse.smufl import BAR_REST, FERMATAS, RESTS, TIME_DIGITS, beam_y
-from muse.symbolfont import parse_chord
+from muse.symbolfont import LAYOUT_SPACING, parse_chord
 
 if TYPE_CHECKING:
+    from collections.abc import Callable
+
     import pymupdf
 
 WHOLE, HALF, BLACK, CROSS = 0xE0A2, 0xE0A3, 0xE0A4, 0xE0A9
 HEADS = {WHOLE: Fraction(4), HALF: Fraction(2), BLACK: Fraction(1), CROSS: Fraction(1)}
+HEAD_KINDS = {
+    0xE0A8: (Fraction(2), "x"),
+    0xE0C5: (Fraction(2), "triangledown"),
+    0xE0C7: (Fraction(1), "filledtriangledown"),
+    0xE0E1: (Fraction(2), "diamond"),
+    0xE0E2: (Fraction(1), "filleddiamond"),
+}
+HEADS.update({code: kind[0] for code, kind in HEAD_KINDS.items()})
+HEAD_SHAPES = {CROSS: "x", **{code: kind[1] for code, kind in HEAD_KINDS.items()}}
+PARENTHESES = {0xE0F5: "left", 0xE0F6: "right"}
+SMUFL_CLEFS = {0xE050: ("G", 2, 0), 0xE052: ("G", 2, -1), 0xE069: ("percussion", 2, 0)}
+SMUFL_NOTE_MARKS = {0xE4A3: "staccato", 0xE56C: "inverted-mordent"}
+ARPEGGIO_ARROW = 0xEAAD
+ARPEGGIO = {0xEAA9, ARPEGGIO_ARROW}
+PARENTHESIS_LEFT_REACH, PARENTHESIS_RIGHT_REACH = 5, 10
+GLISSANDO = 0xEAA4
+LAYOUT_GLYPHS = {0xE000: "brace: staff grouping comes from aligned staves and barlines"}
 FLAGS = {0xE240: 1, 0xE241: 1, 0xE242: 2, 0xE243: 2}
-ACCIDENTALS = {0xE260: -1, 0xE261: 0, 0xE262: 1}
+ACCIDENTALS = {0xE260: -1, 0xE261: 0, 0xE262: 1, 0xE263: 2}
 FLAT_SIGN, SHARP_SIGN = 0xE260, 0xE262
 DOT = 0xE1E7
 ACCENTS = (0xE4A0, 0xE4A1)
 REPEAT_DOT, CLEF, SEGNO, CODA, WIGGLE, TEMPO_NOTE = 0xE044, 0xE050, 0xE047, 0xE048, 0xEAA9, 0xECA5
 KNOWN = {
     *HEADS,
+    *PARENTHESES,
+    *SMUFL_CLEFS,
+    *SMUFL_NOTE_MARKS,
+    *ARPEGGIO,
+    GLISSANDO,
+    *LAYOUT_GLYPHS,
+    *LAYOUT_SPACING,
     *RESTS,
     BAR_REST,
     *FLAGS,
@@ -84,6 +113,7 @@ TIE_END_REACH = 8
 SIGN_PAIR = 2
 STAFF_PATH = "lllll"
 STEM_MATCH = 0.3
+PRINTED_NUMBER_REACH, PRINTED_NUMBER_RISE = 2, 12
 
 GlyphSpan = tuple[str, float, float, float, str, float, list[pdftext.Char]]
 
@@ -188,8 +218,8 @@ def stems_of(code: int, x: float, y: float, stems: list[tuple[float, float, floa
         The stems of the head.
 
     """
-    margin = 3.5 if code == CROSS else 1.0
-    right = (5.0, 12.0) if code == CROSS else (5.0, 9.5)
+    margin = 3.5 if HEAD_SHAPES.get(code) == "x" else 1.0
+    right = (5.0, 12.0) if HEAD_SHAPES.get(code) == "x" else (5.0, 9.5)
     return [
         s
         for s in stems
@@ -249,6 +279,7 @@ class Reading:
     key: int
     state: dict[tuple[str, int], int] = dataclasses.field(default_factory=dict)
     stem_at: dict[int, float] = dataclasses.field(default_factory=dict)
+    clefs: list[tuple[int, float, float]] = dataclasses.field(default_factory=list)
 
 
 def _stemmed(
@@ -267,7 +298,7 @@ def _stemmed(
     for f in reading.content:
         if f[0] in FLAGS and abs(f[1] - st[0]) < FLAG_REACH and st[1] - 8 <= f[2] <= st[2] + 8:
             level = max(level, FLAGS[f[0]])
-    if code in {BLACK, CROSS}:
+    if HEADS[code] == 1:
         nominal /= 1 << level
     beam = id(hits[0]) if hits else None
     return nominal, stem, beam, stem_x
@@ -295,7 +326,8 @@ def _head_event(reading: Reading, code: int, x: float, y: float) -> Event:
     dots = _dot_count(reading, x, y)
     dots = min(dots, 1)
     index = 2 + round((reading.base - y) / reading.step) + 4 * 7
-    letter, octave = LETTERS[index % 7], index // 7
+    clef = max((g for g in reading.clefs if g[1] <= x), key=operator.itemgetter(1), default=(CLEF, 0.0, 0.0))
+    letter, octave = LETTERS[index % 7], index // 7 + SMUFL_CLEFS[clef[0]][2]
     for f in content:
         if f[0] in ACCIDENTALS and 0 < x - f[1] < ACCIDENTAL_REACH and abs(f[2] - y) < ACCIDENTAL_RISE:
             reading.state[letter, octave] = ACCIDENTALS[f[0]]
@@ -305,8 +337,18 @@ def _head_event(reading: Reading, code: int, x: float, y: float) -> Event:
         letter,
         octave,
         None,
-        "x" if code == CROSS else "normal",
+        HEAD_SHAPES.get(code, "normal"),
         alter=reading.state.get((letter, octave), alter_in_key(letter, reading.key)),
+        parentheses=any(
+            g[0] in PARENTHESES
+            and abs(g[2] - y) < reading.step
+            and (
+                0 < x - g[1] < PARENTHESIS_LEFT_REACH
+                if PARENTHESES[g[0]] == "left"
+                else 0 < g[1] - x < PARENTHESIS_RIGHT_REACH
+            )
+            for g in content
+        ),
     )
     event = Event(x, [head], nominal * (Fraction(3, 2) if dots else 1), dots, stem, beam=beam)
     if stem_x is not None:
@@ -342,6 +384,45 @@ def _merge_chords(events: list[Event], stem_at: dict[int, float]) -> list[Event]
     return merged
 
 
+def _arpeggio_mark(notes: list[Event], code: int, x: float, y: float) -> None:
+    right = [event for event in notes if 0 < event.x - x < ARTICULATION_REACH]
+    if right:
+        near = min(right, key=lambda event: min(abs(head.y - y) for head in event.heads))
+        mark = "arpeggiate-up" if code == ARPEGGIO_ARROW else "arpeggiate"
+        if mark not in near.marks:
+            near.marks.append(mark)
+
+
+def _glissando_marks(notes: list[Event], x: float) -> None:
+    left = [event for event in notes if event.x < x]
+    right = [event for event in notes if event.x > x]
+    if left and right:
+        start = max(left, key=lambda event: event.x)
+        stop = min(right, key=lambda event: event.x)
+        if "glissando-start" not in start.marks:
+            start.marks.append("glissando-start")
+        if "glissando-stop" not in stop.marks:
+            stop.marks.append("glissando-stop")
+
+
+def _glyph_marks(events: list[Event], reading: Reading) -> None:
+    notes = [event for event in events if event.heads]
+    if not notes:
+        return
+    for code, x, y in reading.content:
+        if code in SMUFL_NOTE_MARKS:
+            near = min(notes, key=lambda event: abs(event.x - x))
+            if abs(near.x - x) < ARTICULATION_REACH:
+                near.marks.append(SMUFL_NOTE_MARKS[code])
+        elif code in ARPEGGIO:
+            _arpeggio_mark(notes, code, x, y)
+        elif code == GLISSANDO:
+            _glissando_marks(notes, x)
+    for event in notes:
+        if "arpeggiate-up" in event.marks and "arpeggiate" in event.marks:
+            event.marks.remove("arpeggiate")
+
+
 def read_events(
     bar: Bar,
     reading: Reading,
@@ -356,6 +437,7 @@ def read_events(
         elif code in RESTS:
             events.append(_rest_event(reading, code, x, y))
     merged = _merge_chords(events, reading.stem_at)
+    _glyph_marks(merged, reading)
     if not merged:
         return [[Event(bar.left, [], bar.length, bar_rest=True, fermata=any(f[0] in FERMATAS for f in content))]]
     set_tuplets(bar, merged, marks or [], flags)
@@ -429,6 +511,7 @@ class Staff:
     ) -> None:
         lines, heavy, walls = drawn.rules, drawn.heavy, drawn.walls
         self.top, self.base = top, base
+        self.number = 1
         self.heavy = heavy
         self.step = (base - top) / 8
         self.middle = (top + base) / 2
@@ -599,6 +682,7 @@ def _group_staves(staves: list[Staff]) -> list[list[Staff]]:
             groups[-1].append(staff)
         else:
             groups.append([staff])
+        staff.number = len(groups[-1])
     return groups
 
 
@@ -637,24 +721,32 @@ def _tuplet_marks(spans: list[GlyphSpan], a: float, b: float, staff: Staff) -> l
     ]
 
 
+def _staff_events(
+    bar: Bar,
+    staff: Staff,
+    drawn: _Drawn,
+    sheet: _Sheet,
+    *,
+    marks: list[tuple[float, int]] | None = None,
+) -> list[list[Event]]:
+    content = [g for g in staff.glyphs if bar.left <= g[1] < bar.right - 0.3]
+    clefs = [g for g in staff.glyphs if g[0] in SMUFL_CLEFS]
+    voices = read_events(
+        bar,
+        Reading(content, staff.base, staff.step, drawn.stems, drawn.beams, sheet.key, clefs=clefs),
+        sheet.flags,
+        marks,
+    )
+    for code, x, _ in clefs:
+        if bar.left <= x < bar.right or (bar.left == staff.left and x < bar.left):
+            following = [event.onset for voice in voices for event in voice if event.x >= x]
+            bar.clefs.append((staff.number, min(following, default=Fraction(0)), SMUFL_CLEFS[code]))
+    return voices
+
+
 def _lower_voices(bar: Bar, group: list[Staff], drawn: _Drawn, sheet: _Sheet) -> None:
-    a, b = bar.left, bar.right
     for staff in group[1:]:
-        lower_content = [
-            g
-            for g in staff.glyphs
-            if a <= g[1] < b - 0.3
-            and (g[0] in HEADS or g[0] in RESTS or g[0] in FLAGS or g[0] == DOT or g[0] in ACCIDENTALS)
-        ]
-        bar.others.append(
-            ModelStaff(
-                read_events(
-                    bar,
-                    Reading(lower_content, staff.base, staff.step, drawn.stems, drawn.beams, sheet.key),
-                    sheet.flags,
-                ),
-            ),
-        )
+        bar.others.append(ModelStaff(_staff_events(bar, staff, drawn, sheet)))
     sheet.second = True
 
 
@@ -684,12 +776,7 @@ def _decode_bar(page: _Page, group: list[Staff], cols: tuple[float, float], row_
         bar.key, sheet.pending = sheet.key, False
     marks = _tuplet_marks(page.spans, a, b, staff)
     drawn = page.drawn
-    bar.voices = read_events(
-        bar,
-        Reading(content, staff.base, staff.step, drawn.stems, drawn.beams, sheet.key),
-        sheet.flags,
-        marks,
-    )
+    bar.voices = _staff_events(bar, staff, drawn, sheet, marks=marks)
     if len(group) > 1:
         _lower_voices(bar, group, drawn, sheet)
     sheet.bars.append(bar)
@@ -752,8 +839,54 @@ def _decode_page(page: pdftext.RawPage, page_number: int, sheet: _Sheet, all_tie
         _decode_row(context, at_group, group, sheet)
 
 
+def _printed_systems(doc: pdftext.Document) -> dict[int, int]:
+    starts = {}
+    for page_number, page in enumerate(doc):
+        _, spans = glyphs_and_text(page)
+        lines = staff_lines(_read_drawings(page, page_number).rules)
+        for span in spans:
+            if (
+                span[4] == "Edwin-Italic"
+                and span[0].strip().isdecimal()
+                and any(
+                    abs(left - span[1]) < PRINTED_NUMBER_REACH and 0 < y - span[2] < PRINTED_NUMBER_RISE
+                    for y, left, _ in lines
+                )
+            ):
+                starts[int(span[0])] = page_number
+    return starts
+
+
+def _printed_layout(score: Score, starts: dict[int, int]) -> Score:
+    page = 0
+    for bar in score.bars:
+        previous = page
+        page = starts.get(bar.number, page)
+        bar.new_system = bar.number in starts and bar.number > 1
+        bar.new_page = bar.new_system and page != previous
+        bar.page = page
+    return score
+
+
+@functools.lru_cache(maxsize=64)
+def _native_score(
+    path: pathlib.Path,
+    _version: tuple[int, int, str, int, int],
+    read_native: Callable[[pathlib.Path], Score],
+) -> Score:
+    return read_native(path)
+
+
 def decode(path: str) -> Score:
     doc = pdftext.read(path)
+    native = pathlib.Path(path).with_suffix(".mscz")
+    if native.is_file():
+        starts = _printed_systems(doc)
+        source = native.stat()
+        engine = pathlib.Path(launch.mscore_command())
+        binary = engine.stat()
+        version = (source.st_mtime_ns, source.st_size, str(engine), binary.st_mtime_ns, binary.st_size)
+        return _printed_layout(deepcopy(_native_score(native, version, writerfile.decode)), starts)
     sheet = _Sheet()
     all_ties: list[tuple[int, pymupdf.Rect]] = []
     for page_number, page in enumerate(doc):

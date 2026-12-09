@@ -162,7 +162,7 @@ def require_own_state(sheets: pathlib.Path) -> None:
     any other sheets folder is a trial and names its own records folder in `MUSE_BUILD_STATE`.
 
     Raises:
-        SystemExit: A trial run names no records folder of its own.
+        SystemExit: The origin check fails or a trial run names no records folder of its own.
 
     """
     if os.environ.get("MUSE_BUILD_STATE", ""):
@@ -172,15 +172,20 @@ def require_own_state(sheets: pathlib.Path) -> None:
         msg = "git is not installed: it names the sheets folder's origin"
         raise SystemExit(msg)
     try:
-        origin = subprocess.run(
+        result = subprocess.run(
             [git, "-C", str(sheets), "remote", "get-url", "origin"],
             capture_output=True,
             text=True,
             timeout=GIT_SECONDS,
             check=False,
-        ).stdout.strip()
-    except subprocess.TimeoutExpired:
-        origin = ""
+        )
+    except subprocess.TimeoutExpired as error:
+        msg = f"{sheets}: origin check timed out after {GIT_SECONDS} seconds; set MUSE_BUILD_STATE for a trial run"
+        raise SystemExit(msg) from error
+    if result.returncode:
+        msg = f"{sheets}: origin check failed: git exited {result.returncode}; set MUSE_BUILD_STATE for a trial run"
+        raise SystemExit(msg)
+    origin = result.stdout.strip()
     if not origin.removesuffix(".git").endswith(SHEETS_REMOTE):
         msg = f"{sheets} is not the {SHEETS_REMOTE} repo: a trial run names its own records folder in MUSE_BUILD_STATE"
         raise SystemExit(msg)

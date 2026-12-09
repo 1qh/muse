@@ -33,6 +33,7 @@ SHAPES = {
     "filleddiamond": "diamond",
     "circlex": "circle-x",
     "triangledown": "inverted triangle",
+    "filledtriangledown": "inverted triangle",
 }
 COMPOUND_BEAT_TYPE = 8
 SNAP_TO_NOTE_REACH = 12
@@ -164,10 +165,13 @@ def _head_marks(ev: Event, h: Head, i: int, staff: str) -> list[str]:
     parts = []
     if _given_text(ev.stem):
         parts.append(f"<stem>{ev.stem}</stem>")
-    if h.shape in SHAPES:
-        parts.append(
-            ('<notehead filled="no">' if h.shape == "diamond" else "<notehead>") + SHAPES[h.shape] + "</notehead>",
-        )
+    if h.shape in SHAPES or h.parentheses:
+        attrs = ' parentheses="yes"' if h.parentheses else ""
+        if h.shape in {"diamond", "triangledown"}:
+            attrs += ' filled="no"'
+        elif h.shape in {"filleddiamond", "filledtriangledown"}:
+            attrs += ' filled="yes"'
+        parts.append(f"<notehead{attrs}>{SHAPES.get(h.shape, h.shape)}</notehead>")
     parts.append(staff)
     if _given_text(ev.beam_state) and not i:
         parts.append(f'<beam number="1">{ev.beam_state}</beam>')
@@ -209,6 +213,8 @@ def _head_notations(ev: Event, h: Head, i: int) -> list[str]:
         nota.append(f'<tuplet type="{ev.tuplet_state}" bracket="no"/>')
     if "arpeggiate" in ev.marks:
         nota.append("<arpeggiate/>")
+    if "arpeggiate-up" in ev.marks:
+        nota.append('<arpeggiate direction="up"/>')
     if not i:
         nota.extend(_first_head_notations(ev))
     return nota
@@ -430,7 +436,7 @@ def _left_barline(bar: Bar, part: int) -> list[str]:
     return out
 
 
-def _measure_attributes(bar: Bar, score: Score) -> list[str]:
+def _measure_attributes(bar: Bar, score: Score, part: int) -> list[str]:
     attrs = []
     if bar.number == 1:
         attrs.append(f"<divisions>{DIV}</divisions>")
@@ -442,9 +448,11 @@ def _measure_attributes(bar: Bar, score: Score) -> list[str]:
     if bar.time:
         sym = f' symbol="{bar.time_symbol}"' if _given_text(bar.time_symbol) else ""
         attrs.append(f"<time{sym}><beats>{bar.time[0]}</beats><beat-type>{bar.time[1]}</beat-type></time>")
-    if bar.number == 1:
-        oct_change = f"<clef-octave-change>{score.clef_octave}</clef-octave-change>" if score.clef_octave else ""
-        attrs.append(f"<clef><sign>G</sign><line>2</line>{oct_change}</clef>")
+    opening = [clef for number, onset, clef in bar.clefs if number == part and onset == 0]
+    if opening:
+        attrs.extend(clef_xml(clef, None) for clef in opening)
+    elif bar.number == 1:
+        attrs.append(clef_xml(("G", 2, score.clef_octave), None))
     if attrs:
         return ["<attributes>" + "".join(attrs) + "</attributes>"]
     return []
@@ -550,6 +558,7 @@ def _voices_xml(bar: Bar, part: int, voices: list[list[Event]], time: tuple[int,
     chords = chord_onsets(bar, bar.time or time) if part == 1 else []
     wedge_events = bar.wedges if part == 1 else []
     span = Fraction(0)
+    clefs = sorted((onset, clef) for number, onset, clef in bar.clefs if number == part and onset > 0)
     for i, voice in enumerate(voices):
         if i:
             out.append(f"<backup><duration>{int(span * DIV)}</duration></backup>")
@@ -559,6 +568,9 @@ def _voices_xml(bar: Bar, part: int, voices: list[list[Event]], time: tuple[int,
                 out.append(_forward(ev.onset - position, i + 1))
                 position = ev.onset
             if i == 0:
+                while clefs and clefs[0][0] <= ev.onset:
+                    _, clef = clefs.pop(0)
+                    out.append("<attributes>" + clef_xml(clef, None) + "</attributes>")
                 out.extend(_texts_before(voice, j, bar_texts))
                 out.extend(_harmonies_at(voice, j, chords))
                 out.extend(_wedge_starts(bar, voice, j, wedge_events))
@@ -643,7 +655,7 @@ def measure(bar: Bar, part: int, score: Score, time: tuple[int, int] | None = No
     if bar.new_page or bar.new_system:
         out.append(f'<print {"new-page" if bar.new_page else "new-system"}="yes"/>')
     out.extend(_left_barline(bar, part))
-    out.extend(_measure_attributes(bar, score))
+    out.extend(_measure_attributes(bar, score, part))
     if part == 1:
         out.extend(_opening_directions(bar))
     out.extend(_voices_xml(bar, part, voices, time))

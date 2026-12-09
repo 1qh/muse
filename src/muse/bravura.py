@@ -12,7 +12,7 @@ from typing import TYPE_CHECKING
 from muse import leland, pdftext
 from muse.model import LETTERS, Bar, Chord, Event, Head, Issue, Score, Text, UnknownGlyphError, bar_at, mark_bar
 from muse.smufl import BAR_REST, FERMATAS, RESTS, TIME_DIGITS
-from muse.symbolfont import parse_chord
+from muse.symbolfont import LAYOUT_SPACING, parse_chord
 
 if TYPE_CHECKING:
     import pymupdf
@@ -22,6 +22,7 @@ BLACK, HALF = 0xF4BE, 0xF4BD
 FLAG_UP = {0xE240: 1, 0xE242: 2}
 FLAG_DOWN = {0xE241: 1, 0xE243: 2}
 KNOWN_GLYPHS = frozenset((
+    *LAYOUT_SPACING,
     0xE003,
     0xE004,
     0xE005,

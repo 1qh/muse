@@ -1,9 +1,11 @@
 """Song derivation, refusals, the gate's own checks and the publishing guard."""
 
 import concurrent.futures
+import os
 import pathlib
 import shutil
 import subprocess
+import sys
 import time
 from fractions import Fraction
 from typing import Never
@@ -11,7 +13,7 @@ from typing import Never
 import pymupdf
 import pytest
 
-from muse import build, chordseat, gate, pdfcheck, pdftext, port, publish, song, symbolfont, toolpath
+from muse import build, buildcache, chordseat, gate, launch, pdfcheck, pdftext, port, publish, song, symbolfont, toolpath
 from muse.model import Bar, Chord, Event, Head, Score, Text, UnknownEncodingError, UnknownGlyphError
 
 
@@ -506,14 +508,142 @@ def group_gone(group: int, within: float) -> bool:
     Returns:
         Whether no live process remains in the group within the time given.
 
+    Raises:
+        RuntimeError: The process listing failed.
+
     """
     deadline = time.monotonic() + within
     while time.monotonic() < deadline:
-        listed = subprocess.run([PS, "-g", str(group), "-o", "stat="], capture_output=True, text=True, check=False)
-        if not [state for state in listed.stdout.split() if not state.startswith("Z")]:
+        listed = subprocess.run([PS, "-ax", "-o", "pgid=,stat="], capture_output=True, text=True, check=False)
+        if listed.returncode:
+            msg = f"group {group}: process-death check failed: ps exited {listed.returncode}"
+            raise RuntimeError(msg)
+        states = [row.split()[1] for row in listed.stdout.splitlines() if row.split()[0] == str(group)]
+        if not [state for state in states if not state.startswith("Z")]:
             return True
         time.sleep(REAP_POLL_SECONDS)
     return False
+
+
+@pytest.mark.parametrize("verdict", [{}, {"Song": ["pixel mismatch"]}, {"Song": []}])
+def test_child_gate_requires_a_pdf_verdict(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: pathlib.Path,
+    verdict: dict[str, list[str]],
+) -> None:
+    monkeypatch.setattr(build, "song", lambda *_: None)
+    monkeypatch.setattr(build, "song_of", lambda _: type("Info", (), {"name": "Song"})())
+    monkeypatch.setattr(gate, "verdicts", lambda *_: verdict)
+    source = tmp_path / "Song-Am.pdf"
+    work = tmp_path / "work"
+    if verdict == {"Song": []}:
+        build.child_main(source, tmp_path, work, tmp_path)
+        assert not (work / "Song-refusal.txt").exists()
+    else:
+        with pytest.raises(SystemExit) as refused:
+            build.child_main(source, tmp_path, work, tmp_path)
+        assert refused.value.code == build.CHILD_REFUSED_EXIT
+        assert "Song: child gate failed:" in (work / "Song-refusal.txt").read_text(encoding="utf-8")
+
+
+@pytest.mark.parametrize("code", [0, 2])
+def test_origin_check_requires_command_success(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: pathlib.Path,
+    code: int,
+) -> None:
+    monkeypatch.delenv("MUSE_BUILD_STATE", raising=False)
+    monkeypatch.setattr(buildcache.toolpath, "which", lambda _: "/git")
+    result = subprocess.CompletedProcess(["git"], code, stdout="https://example.com/muse-sheets.git\n")
+    monkeypatch.setattr(buildcache.subprocess, "run", lambda *_, **__: result)
+    if code:
+        with pytest.raises(SystemExit, match="origin check failed: git exited 2"):
+            buildcache.require_own_state(tmp_path)
+    else:
+        buildcache.require_own_state(tmp_path)
+
+
+@pytest.mark.parametrize("code", [0, 2])
+def test_serve_check_requires_command_success(monkeypatch: pytest.MonkeyPatch, code: int) -> None:
+    result = subprocess.CompletedProcess(["mscore"], code, stdout=launch.SERVE_FLAG)
+    monkeypatch.setattr(launch.subprocess, "run", lambda *_, **__: result)
+    if code:
+        with pytest.raises(RuntimeError, match="mscore: serve capability check failed: --help exited 2"):
+            launch.require_serve("mscore")
+    else:
+        launch.require_serve("mscore")
+
+
+@pytest.mark.parametrize("code", [0, 1, 2])
+def test_process_death_requires_a_successful_listing(monkeypatch: pytest.MonkeyPatch, code: int) -> None:
+    result = subprocess.CompletedProcess([PS], code, stdout="")
+    monkeypatch.setattr(subprocess, "run", lambda *_, **__: result)
+    if code:
+        with pytest.raises(RuntimeError, match=f"group 123: process-death check failed: ps exited {code}"):
+            group_gone(123, 1)
+    else:
+        assert group_gone(123, 1)
+
+
+@pytest.mark.parametrize(
+    "case",
+    [
+        ("time-songs.sh", "0", "0", 0),
+        ("time-songs.sh", "7", "0", 1),
+        ("time-all.sh", "0", "0", 0),
+        ("time-all.sh", "7", "0", 1),
+        ("time-all.sh", "0", "1", 1),
+    ],
+)
+def test_timing_tools_propagate_build_and_comparison_failures(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: pathlib.Path,
+    case: tuple[str, str, str, int],
+) -> None:
+    tool, build_exit, mismatch, expected = case
+    tools = tmp_path / "tools"
+    tools.mkdir()
+    original = pathlib.Path(__file__).resolve().parents[1] / "tools"
+    for name in ("time-songs.sh", "time-all.sh", "same_sheets.py"):
+        shutil.copyfile(original / name, tools / name)
+    binaries = tmp_path / "bin"
+    binaries.mkdir()
+    fake_git = binaries / "git"
+    fake_git.write_text("#!/bin/sh\nexit 0\n", encoding="utf-8")
+    fake_git.chmod(0o755)
+    interpreter = tmp_path / ".venv" / "bin" / "python"
+    interpreter.parent.mkdir(parents=True)
+    interpreter.write_text(
+        '#!/bin/sh\nif [ "$1" = "-m" ]; then\n'
+        'mkdir -p "$4/Song"\nif [ "$PLANT_MISMATCH" = 0 ]; then\n'
+        'cp "$PUBLISHED/Song/score.pdf" "$4/Song/score.pdf"\nfi\nexit "$BUILD_EXIT"\nfi\n'
+        f'exec "{sys.executable}" "$@"\n',
+        encoding="utf-8",
+    )
+    interpreter.chmod(0o755)
+    published = tmp_path / "published"
+    (published / "Song").mkdir(parents=True)
+    blank(published / "Song" / "score.pdf")
+    monkeypatch.setenv("PATH", f"{binaries}{os.pathsep}{os.environ['PATH']}")
+    monkeypatch.setenv("MUSE_MSCORE", "/bin/sh")
+    monkeypatch.setenv("BUILD_EXIT", build_exit)
+    monkeypatch.setenv("PLANT_MISMATCH", mismatch)
+    monkeypatch.setenv("PUBLISHED", str(published))
+    arguments = [str(published), str(tmp_path / "scratch")]
+    if tool == "time-songs.sh":
+        arguments = [str(tmp_path / "scratch"), "Song"]
+    result = subprocess.run(
+        ["/bin/sh", str(tools / tool), "sources", *arguments],
+        capture_output=True,
+        check=False,
+        text=True,
+    )
+    assert result.returncode == expected, result.stdout + result.stderr
+    if build_exit != "0":
+        assert "Song build " in result.stdout
+        assert f"s exit {build_exit}" in result.stdout
+    if mismatch == "1":
+        assert "Song sheet comparison failed" in result.stdout
 
 
 def test_a_stopped_run_kills_its_song_workers_and_what_they_started() -> None:

@@ -29,6 +29,7 @@ class Head:
     slur_start: bool = False
     slur_stop: bool = False
     alter: int = 0
+    parentheses: bool = False
 
 
 @dataclasses.dataclass(frozen=True)

@@ -516,7 +516,7 @@ function raiseText(all) {
         signBar = signBar.nextMeasure
     }
     var texts = []
-    var below = []  // texts under the staff: no chord row there and MuseScore stacks them, but the margin binds them too
+    var below = []
     var segment = curScore.firstSegment()
     while (segment) {
         var notes = segment.annotations
@@ -538,13 +538,31 @@ function raiseText(all) {
         bar = bar.nextMeasure
     }
     curScore.startCmd()
-    for (var b2 = 0; b2 < below.length; b2++) withinLine(below[b2], ends)
+    var under = {}
+    for (var b2 = 0; b2 < below.length; b2++) {
+        var lower = below[b2]
+        withinLine(lower, ends)
+        var lowerRow = under[lower.key] || []
+        var floor = lower.top
+        for (var u = 0; u < lowerRow.length; u++) {
+            if (lowerRow[u].x0 - TEXT_SLACK < lower.x1 && lower.x0 < lowerRow[u].x1 + TEXT_SLACK) {
+                floor = Math.max(floor, lowerRow[u].bottom + GAP + TEXT_SLACK)
+            }
+        }
+        var drop = floor - lower.top
+        if (drop > 0) {
+            lower.text.offsetY = lower.text.offsetY + drop
+            raised[lower.id] = -drop
+        }
+        if (!under[lower.key]) under[lower.key] = []
+        under[lower.key].push({ x0: lower.x0, x1: lower.x1, bottom: floor + lower.height })
+    }
     for (var k = 0; k < texts.length; k++) {
         var item = texts[k]
+        withinLine(item, ends)
         var row = placed[item.key] || []
         var ceiling = 1e9
         for (var r = 0; r < row.length; r++) if (row[r].x0 - TEXT_SLACK < item.x1 && item.x0 < row[r].x1 + TEXT_SLACK) ceiling = Math.min(ceiling, row[r].top)
-        withinLine(item, ends)
         var top = item.top
         if (ceiling < 1e9 && item.top + item.height > ceiling - GAP - TEXT_SLACK) {
             var rise = item.top + item.height - (ceiling - GAP - TEXT_SLACK)

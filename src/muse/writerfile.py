@@ -13,9 +13,8 @@ import xml.etree.ElementTree as ET
 import zipfile
 from fractions import Fraction
 
-from muse import launch
+from muse import launch, leland
 from muse.audio import TimedChord
-from muse.leland import CHORD_KIND
 from muse.model import Bar, Event, Head, InstrumentChange, Lyric, Score, Staff, StaffName, Text, settle_staves
 from muse.musicxml import SHAPES, TYPES
 
@@ -28,10 +27,10 @@ SMUFL_SHAPES = {
     "noteheadDiamondHalfOld": "diamond",
     "noteheadXHalf": "x",
     "noteheadXBlack": "x",
-    "noteheadTriangleDownBlack": "triangledown",
+    "noteheadTriangleDownBlack": "filledtriangledown",
     "noteheadTriangleDownHalf": "triangledown",
 }
-NOTEHEADS = {written: shape for shape, written in SHAPES.items() if shape != "filleddiamond"}
+NOTEHEADS = {written: shape for shape, written in SHAPES.items() if shape not in {"filleddiamond", "filledtriangledown"}}
 BAR_STYLES = {"light-heavy": "final", "light-light": "double"}
 KIND_VALUES = {
     "major": "",
@@ -138,10 +137,24 @@ def head_of(note: ET.Element, x: float) -> Head | None:
         msg = "a note whose pitch names no step"
         raise WriterFileError(msg)
     shape = "normal"
-    if (notehead := note.find("notehead")) is not None:
+    notehead = note.find("notehead")
+    if notehead is not None:
         shape = SMUFL_SHAPES.get(notehead.get("smufl") or "", NOTEHEADS.get(notehead.text or "", "normal"))
+        if notehead.get("filled") == "yes" and shape in {"diamond", "triangledown"}:
+            shape = "filled" + shape
     ties = {tie.get("type") for tie in note.findall("tie")}
-    return Head(x, 0.0, step, octave, None, shape, tie_start="start" in ties, tie_stop="stop" in ties, alter=alter)
+    return Head(
+        x,
+        0.0,
+        step,
+        octave,
+        None,
+        shape,
+        tie_start="start" in ties,
+        tie_stop="stop" in ties,
+        alter=alter,
+        parentheses=notehead is not None and notehead.get("parentheses") == "yes",
+    )
 
 
 MARKS = frozenset({"staccato", "tenuto", "scoop", "arpeggiate", "tremolo", "inverted-mordent"})
@@ -152,7 +165,11 @@ def marks_into(notations: ET.Element, event: Event) -> None:
     event.accent = notations.find("articulations/accent") is not None
     event.fermata = notations.find("fermata") is not None
     event.trill = notations.find("ornaments/trill-mark") is not None
-    event.marks = [mark.tag for mark in notations.iter() if mark.tag in MARKS]
+    event.marks = [
+        "arpeggiate-up" if mark.tag == "arpeggiate" and mark.get("direction") == "up" else mark.tag
+        for mark in notations.iter()
+        if mark.tag in MARKS
+    ]
     event.marks += [f"glissando-{glide.get('type')}" for glide in notations.iter("glissando")]
     grouped = [tuplet.get("type") for tuplet in notations.iter("tuplet") if tuplet.get("type") in {"start", "stop"}]
     if grouped:
@@ -256,7 +273,7 @@ def chord_of(harmony: ET.Element, onset: Fraction) -> TimedChord:
         float(onset) * UNIT,
         step,
         number(root, "root-alter"),
-        CHORD_KIND.get(written, written),
+        leland.CHORD_KIND.get(written, written),
         None if bass is None else bass.findtext("bass-step"),
         number(bass, "bass-alter"),
         onset,
@@ -381,7 +398,12 @@ class Measure:
 
 
 def attributes_into(node: ET.Element, measure: Measure, reading: Reading) -> None:
-    """Read divisions, key and time; a time change sets this bar's length and every later bar's."""
+    """Read divisions, clefs, key and time; a time change sets this bar's length and every later bar's.
+
+    Raises:
+        WriterFileError: A clef has no sign.
+
+    """
     reading.divisions = number(node, "divisions", reading.divisions)
     reading.staves = max(reading.staves, number(node, "staves", 1))
     if (key := node.find("key")) is not None:
@@ -390,6 +412,14 @@ def attributes_into(node: ET.Element, measure: Measure, reading: Reading) -> Non
         beats, beat_type = number(time, "beats", 4), number(time, "beat-type", 4)
         reading.length = Fraction(4 * beats, beat_type)
         measure.bar.time, measure.bar.length = (beats, beat_type), reading.length
+    for written in node.findall("clef"):
+        sign = written.findtext("sign")
+        if sign is None:
+            msg = "a clef with no sign"
+            raise WriterFileError(msg)
+        clef = (sign, number(written, "line", 2), number(written, "clef-octave-change"))
+        if clef != ("G", 2, 0) or measure.bar.number != 1 or measure.position:
+            measure.bar.clefs.append((int(written.get("number", "1")), measure.position, clef))
 
 
 def note_into(node: ET.Element, measure: Measure, reading: Reading) -> None:
@@ -505,6 +535,7 @@ def other_part_into(part: ET.Element, bars: list[Bar], name: str) -> None:
             msg = f"{name}: bar {bar.number} holds {reading.staves} staves; a part after the first must hold 1 staff"
             raise WriterFileError(msg)
         bar.others.append(Staff(other.voices, other.texts))
+        bar.clefs.extend((len(bar.others) + 1, onset, clef) for _, onset, clef in other.clefs)
 
 
 def read(root: ET.Element, name: str) -> Score:

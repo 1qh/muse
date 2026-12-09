@@ -686,3 +686,38 @@ def test_every_short_chord_name_plays_and_transposes_as_proved_through_the_confi
     tmp_path: pathlib.Path,
 ) -> None:
     assert gate.chord_name_problems(tmp_path) == []
+
+
+def test_writer_texts_stack_below_and_reserve_room_for_facing_cues(tmp_path: pathlib.Path) -> None:
+    bars = [held(n, [chord("C")]) for n in range(1, 9)]
+    bars[0].texts = [
+        Text(10.0, 60.0, [("Buried memory", False, True)], above=False, kind="lyric", size=10.0),
+        Text(10.0, 60.0, [("Turn page band off", True, False)], above=False, size=10.0),
+    ]
+    bars[2].texts = [
+        Text(10.0, -60.0, [("Piano quietly", True, False)], above=True, size=14.0),
+        Text(10.0, -60.0, [("Strings swell", False, True)], above=True, size=14.0),
+    ]
+    score_path = imported(tmp_path, bars, {1, 3, 5, 7})
+    pdf = score_path.with_suffix(".pdf")
+
+    def rendered() -> pathlib.Path:
+        BATCHER.render(score_path, [pdf, pdf.with_suffix(".mpos")], None)
+        return pdf
+
+    layout.seat_inked(score_path, rendered, lambda _probe: True)
+    words = [word for page in pdftext.read(pdf) for word in page.get_text("words")]
+    assert {"Buried", "Turn", "Piano", "Strings"} <= {word[4] for word in words}
+    assert pdfcheck.text_collisions(pdf) == []
+    assert chordseat.crowded_line_texts(score_path, pdf) == []
+    below = [pymupdf.Rect(word[:4]) for word in words if word[4] in {"Buried", "Turn"}]
+    above = [pymupdf.Rect(word[:4]) for word in words if word[4] in {"Piano", "Strings"}]
+    assert len(below) == len(above) == 2
+    assert below[1].y0 > below[0].y1
+    assert min(box.y0 for box in above) - max(box.y1 for box in below) >= (
+        chordseat.space_points(score_path) * chordseat.LINE_TEXT_CLEAR
+    )
+    once = score_body(score_path)
+    for _ in range(3):
+        layout.run_extension(score_path, score_path)
+    assert score_body(score_path) == once
