@@ -871,3 +871,19 @@ def test_a_second_voice_with_gaps_fills_its_bar_through_forwards() -> None:
 
     assert built("<forward><duration>3</duration><voice>2</voice></forward>") == []
     assert built("") == ["bar 1 voice 2: 1 quarters vs 4"]
+
+
+def test_a_voiceless_forward_counts_in_the_next_notes_voice() -> None:
+    """MuseScore exports a partial voice 2's gaps as forwards with no voice; they belong to the note that follows."""
+    root = ET.fromstring(
+        "<score-partwise><part><measure><attributes><divisions>4</divisions></attributes>"
+        "<note><pitch><step>C</step><octave>4</octave></pitch><duration>16</duration><voice>1</voice></note>"
+        "<backup><duration>16</duration></backup>"
+        "<forward><duration>8</duration></forward><forward><duration>4</duration></forward>"
+        "<note><rest/><duration>4</duration><voice>2</voice></note>"
+        "</measure></part></score-partwise>",
+    )
+    problems: list[str] = []
+    bar = Bar(32, 0, 0.0, 0.0, Fraction(4))
+    verify._duration_problems(Score([bar], [], []), root, root.findall("part"), problems)
+    assert problems == []

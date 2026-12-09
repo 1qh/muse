@@ -415,18 +415,40 @@ def _content_problems(score: Score, parts: list[ET.Element], problems: list[str]
     return notes, chords
 
 
+def _voice_totals(measure: ET.Element) -> dict[str, int]:
+    """Count each voice's time in 1 measure, its gaps included.
+
+    A partial voice leaves gaps as forwards: 1 naming its voice counts there; 1 with no voice (MuseScore's export)
+    moves the cursor for the next note, so it counts in that note's voice; a backup drops any uncounted forward.
+
+    Returns:
+        Each voice's duration in divisions.
+
+    """
+    totals: dict[str, int] = {}
+    pending = 0
+    for child in measure:
+        if child.tag == "backup":
+            pending = 0
+        elif child.tag == "forward":
+            voice = child.findtext("voice")
+            if voice is None:
+                pending += int(text_of(child, "duration"))
+            else:
+                totals[voice] = totals.get(voice, 0) + int(text_of(child, "duration"))
+        elif child.tag == "note" and child.find("chord") is None and child.find("grace") is None:
+            if child.find("duration") is None:
+                continue
+            voice = child.findtext("voice") or "1"
+            totals[voice] = totals.get(voice, 0) + int(text_of(child, "duration")) + pending
+            pending = 0
+    return totals
+
+
 def _duration_problems(score: Score, root: ET.Element, parts: list[ET.Element], problems: list[str]) -> None:
     div = int(next(root.iter("divisions")).text or 0)
     for m, bar in zip(parts[0].findall("measure"), score.bars, strict=False):
-        totals: dict[str, int] = {}
-        for n in m.findall("note"):
-            if n.find("chord") is None and n.find("grace") is None and n.find("duration") is not None:
-                v = n.findtext("voice") or "1"
-                totals[v] = totals.get(v, 0) + int(text_of(n, "duration"))
-        for gap in m.findall("forward"):
-            v = gap.findtext("voice")
-            if v is not None and v in totals:
-                totals[v] += int(text_of(gap, "duration"))
+        totals = _voice_totals(m)
         for v, t in totals.items():
             if Fraction(t, div) != bar.length:
                 problems.append(f"bar {bar.number} voice {v}: {Fraction(t, div)} quarters vs {bar.length}")
