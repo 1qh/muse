@@ -714,6 +714,7 @@ def main() -> None:
             "python -m muse.build <sources> <sheets> <work> [song names] [--publish]",
         )
         args = [arg for arg in args if arg != "--publish"]
+        buildcache.require_own_state(pathlib.Path(args[1]))
     faulthandler.register(signal.SIGUSR1, all_threads=True)
     if child_mode:
         child_main(*map(pathlib.Path, args[1:]))

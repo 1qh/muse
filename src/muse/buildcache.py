@@ -7,6 +7,7 @@ import hashlib
 import json
 import os
 import pathlib
+import subprocess
 from typing import NotRequired, TypedDict
 
 from muse import launch
@@ -148,6 +149,37 @@ def key_of(
         whole.update(part.encode("utf-8"))
         whole.update(b"\0")
     return whole.hexdigest()
+
+
+SHEETS_REMOTE = "muse-sheets"
+GIT_SECONDS = 30
+
+
+def require_own_state(sheets: pathlib.Path) -> None:
+    """Refuse a trial run that would write the published sheets' build records.
+
+    A run into the sheets repo itself (a checkout whose origin is the muse-sheets repo) keeps the private records;
+    any other sheets folder is a trial and names its own records folder in `MUSE_BUILD_STATE`.
+
+    Raises:
+        SystemExit: A trial run names no records folder of its own.
+
+    """
+    if os.environ.get("MUSE_BUILD_STATE"):
+        return
+    try:
+        origin = subprocess.run(
+            ["git", "-C", str(sheets), "remote", "get-url", "origin"],  # noqa: S607 - git resolves from the path like every muse git call
+            capture_output=True,
+            text=True,
+            timeout=GIT_SECONDS,
+            check=False,
+        ).stdout.strip()
+    except subprocess.TimeoutExpired:
+        origin = ""
+    if not origin.removesuffix(".git").endswith(SHEETS_REMOTE):
+        msg = f"{sheets} is not the {SHEETS_REMOTE} repo: a trial run names its own records folder in MUSE_BUILD_STATE"
+        raise SystemExit(msg)
 
 
 def state_path(song: str) -> pathlib.Path:

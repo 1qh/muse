@@ -646,6 +646,7 @@ def main() -> None:
     require_gate_tools(found if len(args) >= REQUIRED_ARGS else None)
     args = launch.arguments(3, "python -m muse.gate <source folders> <sheets folder> <work folder> [song names]")
     src_dir, out, work = map(pathlib.Path, args[:3])
+    buildcache.require_own_state(out)
     work.mkdir(parents=True, exist_ok=True)
     total = 0
     trouble = folder_problems(out, [song_of(src) for src in sources(src_dir)])

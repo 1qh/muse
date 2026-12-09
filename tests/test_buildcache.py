@@ -383,3 +383,21 @@ def test_a_pool_wait_gives_up_naming_the_wait(monkeypatch: pytest.MonkeyPatch, t
     monkeypatch.setattr(launch, "POOL_WAIT_JOBS", 0.1)
     with pytest.raises(launch.MachineUnavailableError, match="no served MuseScore came free in 1 seconds"):
         launch.served(tmp_path / "job.json", 10, command="mscore")
+
+
+def test_a_trial_run_names_its_own_records_folder(tmp_path: pathlib.Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """A scratch sheets folder needs MUSE_BUILD_STATE; the sheets repo itself, or a named folder, passes."""
+    monkeypatch.delenv("MUSE_BUILD_STATE", raising=False)
+    scratch = tmp_path / "scratch"
+    scratch.mkdir()
+    with pytest.raises(SystemExit, match="MUSE_BUILD_STATE"):
+        buildcache.require_own_state(scratch)
+    sheets = tmp_path / "sheets"
+    sheets.mkdir()
+    subprocess.run(["git", "init", "-q", str(sheets)], check=True)
+    subprocess.run(
+        ["git", "-C", str(sheets), "remote", "add", "origin", "https://github.com/owner/muse-sheets.git"], check=True
+    )
+    buildcache.require_own_state(sheets)
+    monkeypatch.setenv("MUSE_BUILD_STATE", str(tmp_path / "state"))
+    buildcache.require_own_state(scratch)
