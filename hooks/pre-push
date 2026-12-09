@@ -16,10 +16,11 @@ changes=$(git status --porcelain)
   echo "pre-push: MUSE_MSCORE must name the pipeline copy of MuseScoreLite's mscore executable; got '${MUSE_MSCORE:-}'" >&2
   exit 1
 }
+# the source checks and the glyph coverage read the private inputs, so a push without them fails minutes in: refuse at once
+[ -n "${MUSE_SOURCES:-}" ] && [ -n "${MUSE_PINS:-}" ] || {
+  echo "pre-push: MUSE_SOURCES (the 6 source folders joined by ':') and MUSE_PINS (the private pins.json) must be set" >&2
+  exit 1
+}
 lintmax-py check "${ROOT}" </dev/null
-if [ -n "${MUSE_SOURCES:-}" ] && [ -n "${MUSE_PINS:-}" ]; then
-  .venv/bin/python -m pytest -q -p no:cacheprovider </dev/null
-else
-  .venv/bin/python -m pytest -q -p no:cacheprovider --ignore=tests/test_sources.py </dev/null  # only the source checks need the private inputs
-fi
+.venv/bin/python -m pytest -q -p no:cacheprovider </dev/null
 MUSE_PRINT_MODE=1 .venv/bin/python -m pytest -q -p no:cacheprovider -m "not musescore" --ignore=tests/test_sources.py </dev/null
