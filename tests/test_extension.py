@@ -13,9 +13,11 @@ from fractions import Fraction
 import pymupdf
 import pytest
 
-from muse import chordseat, gate, launch, layout, pdfcheck, pdftext, port
+from muse import chordseat, gate, launch, layout, pdfcheck, pdftext, port, scorefile
+from muse.audio import TimedChord
 from muse.model import Bar, Chord, Event, Head, Score, Text
 from muse.render import BATCHER
+from muse.song import Song
 
 pytestmark = [pytest.mark.musescore]
 
@@ -115,6 +117,34 @@ def test_2_chords_an_eighth_apart_part_by_space_before_the_later_one(tmp_path: p
     with zipfile.ZipFile(score_path) as archive:
         text = archive.read(next(n for n in archive.namelist() if n.endswith(".mscx"))).decode()
     assert re.search(r"<leadingSpace>[0-9.]+</leadingSpace>", text)
+
+
+def test_a_dense_opening_keeps_its_chords_on_distinct_beats_before_seating(tmp_path: pathlib.Path) -> None:
+    events = [Event(float(at), [Head(float(at), 0.0, "E", 5)], Fraction(1, 4), onset=Fraction(at, 4)) for at in range(16)]
+    opening = Bar(
+        1,
+        0,
+        0.0,
+        16.0,
+        Fraction(4),
+        voices=[
+            events,
+            [Event(float(at), [Head(float(at), 0.0, "A", 3)], Fraction(2)) for at in (0, 8)],
+        ],
+        chords=[TimedChord(0.0, "A", 0, "m"), TimedChord(8.0, "A", 0, "m9add11", onset=Fraction(2))],
+        repeat_start=True,
+    )
+    score = Score([opening, eighths(2, {0: chord("G")})], [], [], minor=True)
+    song = Song("Fixture", "Am", 0, "Am", 0, "up", 0, "Fixture")
+    sheet = layout.Sheet(tmp_path / "Fixture-Am.mscz", tmp_path, port.ORIGINAL, 1.6, source=(score, song))
+    layout.measure(sheet)
+    assert [item[0] for item in scorefile.read(sheet.path("natural"))[0][0].chords] == [Fraction(0), Fraction(2)]
+    sheet.set_lines({1, 2})
+    score_path, _ = layout.render(sheet, "final")
+    pdf = layout.seat(sheet, score_path)
+    assert [item[0] for item in scorefile.read(score_path)[0][0].chords] == [Fraction(0), Fraction(2)]
+    assert pdfcheck.chord_collisions(pdf) == []
+    assert chordseat.problems(score_path, pdf) == []
 
 
 def test_the_extension_refuses_without_its_gap(tmp_path: pathlib.Path) -> None:

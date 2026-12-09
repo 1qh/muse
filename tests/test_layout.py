@@ -7,6 +7,7 @@ import sys
 import threading
 import time
 import types
+import xml.etree.ElementTree as ET
 import zipfile
 from collections.abc import Callable
 from dataclasses import dataclass
@@ -16,6 +17,7 @@ from typing import TypeGuard, cast, override
 import pytest
 
 from muse import chordseat, layout, port
+from muse.audio import TimedChord, TimedText
 from muse.model import Bar, Chord, Event, Head, Score, Text
 
 ROOM = 100.0
@@ -57,6 +59,32 @@ def test_clear_gap_is_the_chord_gap_in_staff_spaces() -> None:
     chord_points = port.CHORD_SIZE_PER_SPACE
     space_points = 72 / 25.4
     assert pytest.approx(port.CHORD_GAP * chord_points / space_points) == layout.CLEAR_SPACES
+
+
+@pytest.mark.parametrize("prefix", ["", '<barline location="left"><repeat direction="forward"/></barline>', "<print/>"])
+def test_timed_import_places_offsets_after_their_divisions(prefix: str) -> None:
+    bar = Bar(
+        1,
+        0,
+        0.0,
+        4.0,
+        Fraction(4),
+        chords=[TimedChord(0.0, "A", 0, "m"), TimedChord(2.0, "A", 0, "m9add11", onset=Fraction(2))],
+        texts=[TimedText(2.0, 0.0, [("Cue", False, False)], above=True, onset=Fraction(2))],
+    )
+    score = Score([bar], [], [])
+    text = (
+        f'<score-partwise><part id="P1"><measure>{prefix}<attributes><divisions>48</divisions></attributes>'
+        "<note><rest/><duration>192</duration></note></measure></part></score-partwise>"
+    )
+    measure = ET.fromstring(port._timed_xml(score, text)).find("./part/measure")
+    assert measure is not None
+    tags = [node.tag for node in measure]
+    assert tags.count("harmony") == 2
+    assert tags.count("direction") == 1
+    assert all(tags.index("attributes") < at for at, tag in enumerate(tags) if tag in {"harmony", "direction"})
+    assert [node.findtext("offset", "0") for node in measure.findall("harmony")] == ["0", "96"]
+    assert measure.findtext("./direction/offset") == "96"
 
 
 def chord() -> Chord:
