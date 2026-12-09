@@ -1,14 +1,16 @@
 """Shared isolated inputs for entry point tests."""
 
+import os
 import pathlib
+import tempfile
 
 import pytest
 
 
-@pytest.fixture(autouse=True)
-def trial_build_state(tmp_path: pathlib.Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    """Give every test its own build records folder: a test run is a trial, never the published records."""
-    monkeypatch.setenv("MUSE_BUILD_STATE", str(tmp_path / "trial-state"))
+def pytest_configure(config: pytest.Config) -> None:
+    """Give the whole test run its own build records folder: a test run is a trial, never the published records."""
+    del config
+    os.environ["MUSE_BUILD_STATE"] = tempfile.mkdtemp(prefix="muse-test-build-state-")
 
 
 @pytest.fixture

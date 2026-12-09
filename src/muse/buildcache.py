@@ -10,7 +10,7 @@ import pathlib
 import subprocess
 from typing import NotRequired, TypedDict
 
-from muse import launch
+from muse import launch, toolpath
 
 
 class Decision(TypedDict):
@@ -167,9 +167,13 @@ def require_own_state(sheets: pathlib.Path) -> None:
     """
     if os.environ.get("MUSE_BUILD_STATE"):
         return
+    git = toolpath.which("git")
+    if git is None:
+        msg = "git is not installed: it names the sheets folder's origin"
+        raise SystemExit(msg)
     try:
         origin = subprocess.run(
-            ["git", "-C", str(sheets), "remote", "get-url", "origin"],  # noqa: S607 - git resolves from the path like every muse git call
+            [git, "-C", str(sheets), "remote", "get-url", "origin"],
             capture_output=True,
             text=True,
             timeout=GIT_SECONDS,
