@@ -7,9 +7,9 @@ set -eu
   echo "usage: time-all.sh <sources> <published sheets repo> <scratch dir>" >&2
   exit 2
 }
-sources=$1
-published=$2
-scratch=$3
+sources=${1:?usage: time-all.sh <sources> <published sheets repo> <scratch dir>}
+published=${2:?usage: time-all.sh <sources> <published sheets repo> <scratch dir>}
+scratch=${3:?usage: time-all.sh <sources> <published sheets repo> <scratch dir>}
 here=$(CDPATH='' cd -- "$(dirname -- "$0")" && pwd)
 repo=$(dirname -- "${here}")
 found=$(find "${published}" -mindepth 1 -maxdepth 1 -type d ! -name '.*' -exec basename {} \;) || exit 1

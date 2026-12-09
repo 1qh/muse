@@ -10,8 +10,8 @@ set -eu
   echo "MUSE_MSCORE must name a MuseScoreLite executable" >&2
   exit 2
 }
-sources=$1
-scratch=$2
+sources=${1:?usage: time-songs.sh <sources> <scratch dir> <song>...}
+scratch=${2:?usage: time-songs.sh <sources> <scratch dir> <song>...}
 shift 2
 repo=$(CDPATH='' cd -- "$(dirname -- "$0")/.." && pwd)
 failed=0
