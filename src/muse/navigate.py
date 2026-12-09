@@ -21,6 +21,20 @@ if TYPE_CHECKING:
 WALK_STEP_LIMIT = 5000
 
 
+def jump_target(bar: Bar, segnos: dict[str, int]) -> int | None:
+    """Find where a bar's jump lands: bar 1 for D.C., its labelled segno for D.S.
+
+    Returns:
+        The target bar number, or None for a bar with no jump.
+
+    """
+    if bar.da_capo:
+        return 1
+    if bar.dal_segno:
+        return segnos.get(bar.jump_to)
+    return None
+
+
 def expected_order(score: Score) -> list[int]:
     """Walk bar numbers by the signs alone: repeats, voltas, then D.S. and To Coda without repeats.
 
@@ -37,8 +51,8 @@ def expected_order(score: Score) -> list[int]:
     i = 1
     repeat_from = 1
     passed: set[int] = set()
-    after_jump = False
-    jumped = False
+    ending: str | None = None
+    taken: set[int] = set()
     coda = next((b.number for b in bars if b.coda), None)
     segnos = {b.segno_label: b.number for b in reversed(bars) if b.segno}
     guard = 0
@@ -50,27 +64,25 @@ def expected_order(score: Score) -> list[int]:
         bar = by_number[i]
         if bar.repeat_start:
             repeat_from = i
-        second_time = after_jump or repeat_from in passed
-        if bar.volta == "1" and second_time:
+        if bar.volta == "1" and (ending is not None or repeat_from in passed):
             while not by_number[i].repeat_end:
                 i += 1
             i += 1
             continue
         order.append(i)
-        if after_jump and bar.fine:
+        if ending in {"fine", "any"} and bar.fine:
             return order
-        if after_jump and bar.to_coda and coda is not None and coda != 0:
-            i = coda
-            after_jump = False
+        if ending in {"coda", "any"} and bar.to_coda and coda is not None:
+            i, ending = coda, None
             continue
-        if bar.repeat_end and not after_jump and repeat_from not in passed:
+        if bar.repeat_end and ending is None and repeat_from not in passed:
             passed.add(repeat_from)
             i = repeat_from
             continue
-        target = 1 if bar.da_capo else segnos.get(bar.jump_to) if bar.dal_segno else None
-        if target is not None and not after_jump and not jumped:
-            after_jump = jumped = True
-            i = target
+        target = jump_target(bar, segnos)
+        if target is not None and i not in taken:
+            taken.add(i)
+            ending, i = bar.jump_until or "any", target
             continue
         i += 1
     return order
