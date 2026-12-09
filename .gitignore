@@ -11,3 +11,4 @@ work/
 out/
 uv.lock
 src/muse.egg-info/
+.build/
