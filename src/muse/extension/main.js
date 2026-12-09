@@ -201,6 +201,24 @@ function signsOf() {
     return found
 }
 
+function anchored(segment) {
+    for (var track = 0; track < curScore.ntracks; track++) {
+        if (segment.elementAt(track)) return true
+    }
+    return false
+}
+
+function endOf(measure) {
+    var segment = measure.lastSegment
+    var first = tickOf(measure)
+    while (segment && segment.tick >= first) {
+        if (segment.segmentType === Segment.EndBarLine) return segment
+        if (segment.tick === first) break
+        segment = segment.prev
+    }
+    return null
+}
+
 function shortfalls(all) {
     // per bar, the spaces its chords lack to keep the clear gap before the next chord or jump sign on the same line
     var short = []
@@ -214,14 +232,23 @@ function shortfalls(all) {
         if (next >= 1e9) continue
         var lack = right(a) + CLEAR + MARGIN - next
         if (lack > 0) {
-            if (b && next === left(b) && tickOf(b.measure) === tickOf(a.measure) && b.segment.elementAt(0)) {  // the later chord of a crowded pair inside 1 bar, on a note or rest: room opens before it alone; a chord over a held note sits on a beat with nothing to space, so its bar stretches
-                short.push({ measure: a.measure, lack: lack, segment: b.segment })
-                continue
+            var held = false
+            if (b && next === left(b)) {
+                var sameBar = tickOf(b.measure) === tickOf(a.measure)
+                var segment = sameBar ? (anchored(b.segment) ? b.segment : null) : endOf(a.measure)
+                if (segment) {
+                    short.push({ measure: a.measure, lack: lack, segment: segment })
+                    continue
+                }
+                held = sameBar
             }
             var at = -1
             for (var k = 0; k < short.length; k++) if (!short[k].segment && tickOf(short[k].measure) === tickOf(a.measure)) at = k
-            if (at < 0) short.push({ measure: a.measure, lack: lack, segment: null })
-            else short[at].lack = Math.max(short[at].lack, lack)
+            if (at < 0) short.push({ held: held, lack: lack, measure: a.measure, segment: null })
+            else {
+                short[at].held = short[at].held || held
+                short[at].lack = Math.max(short[at].lack, lack)
+            }
         }
     }
     return short
@@ -252,7 +279,7 @@ function hasNotes(measure) {
 
 var FIT_ROUNDS = 8
 
-var MARGIN = 0.1  // spaces past the clear gap a fit aims for: the gate holds the gap with no tolerance
+var MARGIN = 0.1
 
 var TRIED = {}  // per bar tick, the last stretch set and the shortfall it left
 
@@ -267,7 +294,7 @@ function widen(short) {
     curScore.startCmd()
     for (var i = 0; i < short.length; i++) {
         var m = short[i].measure
-        if (short[i].segment) {  // a crowded pair inside 1 bar: the later chord's segment takes the lack as leading space
+        if (short[i].segment) {
             var prior = LED[short[i].segment.tick]
             if (prior !== undefined && prior - short[i].lack <= 1e-3) continue
             LED[short[i].segment.tick] = short[i].lack
@@ -349,19 +376,36 @@ var OPENING_SIGN_SHIFT = 4  // spaces a sign opening a line moves right, clear o
 
 function clearOpeningSigns() {
     // a segno or coda opening a line prints right of the line's bar number; the chord after it starts past it, since start() reads where it prints
+    var starts = {}
+    var all = chords()
+    for (var c = 0; c < all.length; c++) {
+        if (all[c].segment.tick === tickOf(all[c].measure)) starts[tickOf(all[c].measure)] = start(all[c].measure)
+    }
     curScore.startCmd()
     var m = curScore.firstMeasure
     while (m) {
         var before = m.prevMeasure
         var opens = !before || lineKey(before) !== lineKey(m)
         var owned = m.elements
+        var signOffset = opens ? OPENING_SIGN_SHIFT : 0
         for (var i = 0; owned && i < owned.length; i++) {
             var e = owned[i]
             if (e.type !== Element.MARKER || !e.bbox) continue
             var atStart = e.pagePos.x - e.offsetX <= m.pagePos.x + 4
-            if (atStart) e.offsetX = opens ? OPENING_SIGN_SHIFT : 0
+            if (atStart) {
+                e.offsetX = signOffset
+                signOffset += e.bbox.width + 2 * BOX_PAD
+            }
         }
         m = m.nextMeasure
+    }
+    curScore.endCmd()
+    curScore.startCmd()
+    for (var a2 = 0; a2 < all.length; a2++) {
+        var item2 = all[a2]
+        if (item2.segment.tick !== tickOf(item2.measure)) continue
+        var shift = start(item2.measure) - starts[tickOf(item2.measure)]
+        item2.chord.offsetX = item2.chord.offsetX + shift
     }
     curScore.endCmd()
     var moving = []  // each sign ending its bar whose box runs past it: the sign, how far, and the height it prints at
@@ -392,7 +436,6 @@ function clearOpeningSigns() {
 }
 
 function measureMode(all) {
-    // on an unjustified render: per bar, the share its width must grow so every chord clears the next by the gap; chords sit at fixed shares of their bar, so 1 measurement gives it
     seatStarts(all)
     var bars = measures()
     var need = {}
@@ -415,8 +458,9 @@ function measureMode(all) {
             next = sameBar ? (all[i + 1].segment.tick - tickOf(bar)) / length : 1
         }
         var room = right(a) - left(a) + CLEAR + MARGIN
-        if (sameBar) {  // a crowded pair inside 1 bar opens its lack as leading space before the later chord: the bar grows by that much, never by a share
-            var lack = room - (left(all[i + 1]) - left(a))
+        if ((sameBar && anchored(all[i + 1].segment)) || (!sameBar && endOf(bar))) {
+            var boundary = sameBar ? left(all[i + 1]) : edge + width
+            var lack = room - (boundary - left(a))
             if (lack > 0) extra[tickOf(bar)] = (extra[tickOf(bar)] || 0) + lack
             continue
         }
@@ -424,7 +468,7 @@ function measureMode(all) {
         if (a.segment.tick === tickOf(bar) && next > 0) wanted = (left(a) - edge + room) / next  // a beat-1 chord sits a fixed distance in, past any sign: absolute room before the next chord's share
         need[tickOf(bar)] = Math.max(need[tickOf(bar)] || width, wanted)
     }
-    for (var t in extra) need[t] = Math.max(need[t] || 0, Number(extra[t]) + widthAt[t])
+    for (var t in extra) need[t] = Math.max(need[t] || 0, widthAt[t]) + Number(extra[t])
     curScore.setMetaTag("museSeatError", "")
     curScore.setMetaTag("museChordShare", bars.map(function (m) { return Math.max(1, (need[tickOf(m)] || m.bbox.width) / m.bbox.width).toFixed(4) }).join(","))
 }
@@ -451,7 +495,7 @@ function main() {
         var short = shortfalls(all)
         var moved = curScore.metaTag("museEven") === "0" ? 0 : even()  // the caller evens from a fresh render when it says so
         var widening = curScore.metaTag("museEven") !== "0" || curScore.metaTag("museWiden") === "1"  // a bar with notes widens for its chords only where the caller allows it
-        var wide = widening ? short : short.filter(function (item) { return item.segment || !isNoted(item.measure) })  // an empty bar always widens for its chords, and a crowded pair inside any bar opens its gap before the later chord; the caller then evens its line's empty bars to the widest
+        var wide = widening ? short : short.filter(function (item) { return item.segment || item.held || !isNoted(item.measure) })
         if (!wide.length && !moved) break
         if (wide.length) widen(wide)
     }

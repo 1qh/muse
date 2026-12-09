@@ -583,7 +583,7 @@ def boxed_sign(element: str) -> str:
     """
     if any(f"<{tag}>{value}</{tag}>" in element for tag, value in jumps.WORD_SIGNS):
         return element
-    kind = "segno" if element.startswith("<Jump") or "<label>segno" in element else "coda"
+    kind = "segno" if element.startswith("<Jump") or "<sym>segno</sym>" in element else "coda"
     bare = re.sub(r"<offset[^>]*/>", "", element)
     bare = re.sub(r"<text>.*?</text>", f"<text><sym>{kind}</sym></text>", bare, flags=re.DOTALL)
     if "</style>" in bare:
@@ -623,7 +623,12 @@ def big_signs(mscz: pathlib.Path) -> None:
     for name, data in items.items():
         if name.endswith(".mscx"):
             items[name] = beside_each_other(
-                re.sub(r"<(Marker|Jump)>.*?</\1>", lambda m: boxed_sign(m[0]), data.decode("utf-8"), flags=re.DOTALL),
+                re.sub(
+                    r"<(Marker|Jump)>.*?</\1>",
+                    lambda m: boxed_sign(m[0]),
+                    jumps.inline_signs(data.decode("utf-8")),
+                    flags=re.DOTALL,
+                ),
             ).encode("utf-8")
     with zipfile.ZipFile(mscz, "w", zipfile.ZIP_DEFLATED) as z:
         for key, data in items.items():

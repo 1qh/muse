@@ -121,17 +121,17 @@ def expected_order(score: Score) -> list[int]:
             i += 1
             continue
         order.append(i)
+        state.release(bar)
+        if bar.repeat_end and not state.skip_repeats and repeat_from not in passed:
+            passed.add(repeat_from)
+            i = repeat_from
+            continue
         if bar.fine and state.ending in {bar.fine_label, "any"}:
             return order
         coda = state.coda_at(bar, codas)
         if coda is not None:
             i = coda
             state.finish()
-            continue
-        state.release(bar)
-        if bar.repeat_end and not state.skip_repeats and repeat_from not in passed:
-            passed.add(repeat_from)
-            i = repeat_from
             continue
         target = jump_target(bar, segnos)
         if target is not None and i not in taken:

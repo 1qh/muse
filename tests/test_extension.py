@@ -13,7 +13,7 @@ from fractions import Fraction
 import pymupdf
 import pytest
 
-from muse import chordseat, gate, launch, layout, pdfcheck, pdftext, port, scorefile
+from muse import chordseat, gate, jumps, launch, layout, pdfcheck, pdftext, port, scorefile
 from muse.audio import TimedChord
 from muse.model import Bar, Chord, Event, Head, Score, Text
 from muse.render import BATCHER
@@ -117,6 +117,92 @@ def test_2_chords_an_eighth_apart_part_by_space_before_the_later_one(tmp_path: p
     with zipfile.ZipFile(score_path) as archive:
         text = archive.read(next(n for n in archive.namelist() if n.endswith(".mscx"))).decode()
     assert re.search(r"<leadingSpace>[0-9.]+</leadingSpace>", text)
+
+
+@pytest.mark.parametrize("other_voice", [False, True])
+def test_triplet_chord_gaps_hold_after_reload(tmp_path: pathlib.Path, *, other_voice: bool) -> None:
+    events = [Event(float(at), [Head(float(at), 0.0, "C", 5)], Fraction(1, 4), onset=Fraction(at, 4)) for at in range(8)]
+    events.append(Event(2.0, [Head(2.0, 0.0, "C", 5)], Fraction(1), onset=Fraction(2)))
+    events.extend(
+        Event(
+            float(at + 3),
+            [Head(float(at + 3), 0.0, "C", 5)],
+            Fraction(1, 2),
+            tuplet=True,
+            onset=Fraction(3) + Fraction(at, 3),
+        )
+        for at in range(3)
+    )
+    harmonies: list[Chord] = [
+        TimedChord(float(at), root, alter, kind, onset=at)
+        for at, root, alter, kind in [
+            (Fraction(0), "D", -1, ""),
+            (Fraction(2), "A", -1, ""),
+            (Fraction(3), "A", -1, ""),
+            (Fraction(10, 3), "B", -1, "m"),
+            (Fraction(11, 3), "C", 0, "m"),
+        ]
+    ]
+    voices = [events]
+    if other_voice:
+        voices.insert(0, [Event(0.0, [Head(0.0, 0.0, "C", 5)], Fraction(4))])
+    bars = [
+        held(1, [chord("C")]),
+        Bar(2, 0, 0.0, 4.0, Fraction(4), voices=voices, chords=harmonies),
+        held(3, [chord("C")]),
+    ]
+    score_path = imported(tmp_path, bars, {1})
+    layout.rewrite(score_path, layout.unjustified)
+    pdf = score_path.with_suffix(".pdf")
+
+    def rendered() -> pathlib.Path:
+        BATCHER.render(score_path, [pdf, pdf.with_suffix(".mpos")], None)
+        return pdf
+
+    layout.seat_inked(score_path, rendered, lambda probe: sorted({1, *port.system_starts(probe)}) == [1], [0, 1, 2])
+    assert pdfcheck.chord_collisions(pdf) == []
+    assert chordseat.problems(score_path, pdf) == []
+
+
+def test_chords_over_held_notes_get_room_without_splitting_the_line(tmp_path: pathlib.Path) -> None:
+    bars = [eighths(number, {0: chord("C")}) for number in range(1, 4)]
+    harmonies: list[Chord] = [
+        TimedChord(2.0, "F", 0, "sus", onset=Fraction(2)),
+        TimedChord(3.0, "F", 0, "", onset=Fraction(3)),
+    ]
+    bars.append(held(4, harmonies))
+    score_path = imported(tmp_path, bars, {1})
+    pdf = score_path.with_suffix(".pdf")
+
+    def rendered() -> pathlib.Path:
+        BATCHER.render(score_path, [pdf, pdf.with_suffix(".mpos")], None)
+        return pdf
+
+    layout.seat_inked(score_path, rendered, lambda probe: sorted({1, *port.system_starts(probe)}) == [1], [0, 1, 2, 3])
+    assert pdfcheck.chord_collisions(pdf) == []
+    assert chordseat.problems(score_path, pdf) == []
+
+
+def test_late_chord_clusters_do_not_force_short_lines(tmp_path: pathlib.Path) -> None:
+    bars = []
+    for number in range(1, 13):
+        if number % 4 != 1:
+            bars.append(eighths(number, {0: chord("F", "m")}))
+            continue
+        events = [
+            Event(float(at), [Head(float(at), 0.0, "E", 5)], Fraction(1, 4), onset=Fraction(at, 4)) for at in range(16)
+        ]
+        harmonies: list[Chord] = [
+            TimedChord(float(at), root, alter, kind, onset=Fraction(at, 4))
+            for at, root, alter, kind in [(0, "F", 0, "m"), (13, "A", -1, ""), (14, "B", -1, "m"), (15, "C", 0, "m")]
+        ]
+        bars.append(Bar(number, 0, 0.0, 16.0, Fraction(4), voices=[events], chords=harmonies))
+    score = Score(bars, [], [], minor=True)
+    song = Song("Fixture", "Am", 0, "Am", 0, "up", 0, "Fixture")
+    sheet = layout.Sheet(tmp_path / "Fixture-Am.mscz", tmp_path, port.ORIGINAL, 1.2, source=(score, song))
+    widths, room = layout.measure(sheet)
+    sheet.set_lines(layout.plan(sheet.score, widths, room))
+    assert port.short_line_problems(port.rows(sheet.score)) == []
 
 
 def test_a_dense_opening_keeps_its_chords_on_distinct_beats_before_seating(tmp_path: pathlib.Path) -> None:
@@ -721,3 +807,32 @@ def test_writer_texts_stack_below_and_reserve_room_for_facing_cues(tmp_path: pat
     for _ in range(3):
         layout.run_extension(score_path, score_path)
     assert score_body(score_path) == once
+
+
+@pytest.mark.parametrize(("glyph", "kind"), [("\ue047", "segno"), ("𝄋", "segno"), ("\ue048", "coda")])
+@pytest.mark.parametrize("rule", ["size", "row"])
+def test_inline_navigation_signs_keep_native_size_and_chord_row(
+    tmp_path: pathlib.Path,
+    glyph: str,
+    kind: str,
+    rule: str,
+) -> None:
+    bars = [resting(n, [chord("C")]) for n in range(1, 9)]
+    setattr(bars[2], kind, True)
+    bars[2].texts = [Text(0.0, -20.0, [(glyph + " to A2&B2", True, False)], above=True)]
+    score_path = imported(tmp_path, bars, {1, 3, 5, 7})
+    pdf = score_path.with_suffix(".pdf")
+
+    def rendered() -> pathlib.Path:
+        BATCHER.render(score_path, [pdf, pdf.with_suffix(".mpos")], None)
+        return pdf
+
+    layout.seat_inked(score_path, rendered, lambda _probe: True)
+    sizes, _ = pdfcheck.sign_sizes(pdf)
+    assert len(sizes) == 2
+    check = pdfcheck.sign_problems if rule == "size" else pdfcheck.sign_row_problems
+    assert check(pdf) == []
+    assert pdfcheck.sign_on_chord(pdf) == []
+    assert scorefile.empty_text_problems(score_path) == []
+    assert scorefile.read(score_path)[0][2].signs == [jumps.LABELS[kind]] * 2
+    assert any("A2&B2" in page.get_text() for page in pdftext.read(pdf))

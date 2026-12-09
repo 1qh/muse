@@ -130,11 +130,11 @@ def homr_problems(src: pathlib.Path, orchestra: Orchestra, work: pathlib.Path) -
     where: list[int] = []
     theirs: list[str] = []
     for page_no in sorted({bar.page for bar in orchestra.parts[0].bars}):
-        for part in orchestra.parts:
-            for bar in (b for b in part.bars if b.page == page_no):
-                for ev in (e for voice in all_voices(bar) for e in voice if e.heads and not e.grace):
-                    ours.append(ev.heads[-1].step)
-                    where.append(bar.number)
+        letters, numbers = gate.model_letters(
+            bar for row in zip(*(part.bars for part in orchestra.parts), strict=True) for bar in row if bar.page == page_no
+        )
+        ours += letters
+        where += numbers
         theirs += gate.musicxml_letters(gate.homr_reading(src, page_no, work, command))
     share, bars = gate.agreement(ours, where, theirs)
     failures = [f"homr agrees on only {share:.0%} of notes"] if share < gate.MIN_HOMR_AGREEMENT else []

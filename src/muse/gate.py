@@ -19,6 +19,7 @@ import sys
 import tempfile
 import time
 import xml.etree.ElementTree as ET
+from fractions import Fraction
 from functools import partial
 from typing import TYPE_CHECKING
 
@@ -45,7 +46,7 @@ from muse.model import all_voices
 from muse.song import WRITER_FILE, Song, decode, printed, song_of, sources
 
 if TYPE_CHECKING:
-    from collections.abc import Callable
+    from collections.abc import Callable, Iterable
 
     from muse.model import Bar, Score
 
@@ -65,23 +66,51 @@ def line_lengths(starts: list[int], bars: int) -> list[int]:
     return [end - start for start, end in zip(starts, [*starts[1:], bars + 1], strict=True)]
 
 
+def _voice_letters(measure: ET.Element) -> list[str]:
+    notes: dict[tuple[int, int, Fraction], str] = {}
+    onset = Fraction(0)
+    previous = Fraction(0)
+    divisions = int(measure.findtext("attributes/divisions", "1"))
+    for node in measure:
+        duration = Fraction(node.findtext("duration", "1")) / divisions
+        if node.tag == "backup":
+            onset -= duration
+        elif node.tag == "forward":
+            onset += duration
+        elif node.tag == "note" and node.find("grace") is None:
+            if node.find("chord") is None:
+                previous = onset
+                onset += duration
+            step = node.findtext("pitch/step")
+            if step is not None:
+                identity = (int(node.findtext("staff", "1")), int(node.findtext("voice", "1")), previous)
+                notes[identity] = step
+    return [notes[key] for key in sorted(notes)]
+
+
 def musicxml_letters(path: pathlib.Path) -> list[str]:
-    """Note letters of a MusicXML file in file order, a chord counted by its last note, grace notes skipped.
+    """Read note letters by bar, part, staff, voice and onset, skipping grace notes.
 
     Returns:
-        The note letters in file order.
+        Each event's last note in canonical order.
 
     """
-    letters: list[str] = []
-    for note in ET.parse(path).getroot().iter("note"):
-        step = note.findtext("pitch/step")
-        if step is None or note.find("grace") is not None:
-            continue
-        if note.find("chord") is not None and letters:
-            letters[-1] = step
-        else:
-            letters.append(step)
-    return letters
+    root = ET.parse(path).getroot()
+    parts = root.findall("part")
+    if not parts:
+        return _voice_letters(root)
+    identities = [part.get("id") for part in root.findall("part-list/score-part")]
+    ordered = sorted(
+        parts,
+        key=lambda part: identities.index(part.get("id")) if part.get("id") in identities else parts.index(part),
+    )
+    return [
+        step
+        for row in itertools.zip_longest(*(part.findall("measure") for part in ordered))
+        for measure in row
+        if measure is not None
+        for step in _voice_letters(measure)
+    ]
 
 
 def agreement(ours: list[str], where: list[int], theirs: list[str]) -> tuple[float, list[int]]:
@@ -219,6 +248,24 @@ def homr_groups(src: pathlib.Path, score: Score) -> list[tuple[list[int], list[B
     return [([at], [bar for bar in score.bars if bar.page == at]) for at in sorted({bar.page for bar in score.bars})]
 
 
+def model_letters(bars: Iterable[Bar]) -> tuple[list[str], list[int]]:
+    """Read model events by bar, staff, voice and onset.
+
+    Returns:
+        Note letters and their bar numbers.
+
+    """
+    letters: list[str] = []
+    where: list[int] = []
+    for bar in bars:
+        events = (event for voice in all_voices(bar) for event in sorted(voice, key=lambda note: note.onset))
+        for event in events:
+            if event.heads and not event.grace:
+                letters.append(event.heads[-1].step)
+                where.append(bar.number)
+    return letters, where
+
+
 def homr_findings(src: pathlib.Path, score: Score, work: pathlib.Path) -> tuple[list[str], str]:
     command = homr_command()
     if command is None:
@@ -228,10 +275,9 @@ def homr_findings(src: pathlib.Path, score: Score, work: pathlib.Path) -> tuple[
     theirs: list[str] = []
     page = printed(src)
     for pages, bars in homr_groups(src, score):
-        for bar in bars:
-            for ev in (e for voice in all_voices(bar) for e in voice if e.heads and not e.grace):
-                ours.append(ev.heads[-1].step)
-                where.append(bar.number)
+        letters, numbers = model_letters(bars)
+        ours += letters
+        where += numbers
         for page_no in pages:
             theirs += musicxml_letters(homr_reading(page, page_no, work, command))
     share, bars = agreement(ours, where, theirs)

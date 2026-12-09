@@ -330,6 +330,31 @@ def chord_size_of(words: Iterable[tuple[float, str]]) -> float | None:
     return shaped.most_common(1)[0][0] if shaped else None
 
 
+def _span_words(span: pdftext.Span) -> list[tuple[float, float, float, float, str]]:
+    chars = span["chars"]
+    text = "".join(char["c"] for char in chars).strip()
+    if not text:
+        return []
+    starts = [
+        0,
+        *(at for at, char in enumerate(chars) if at and char["c"] in "ABCDEFG" and chars[at - 1]["c"] not in "/("),
+    ]
+    parts = [chars[first:last] for first, last in zip(starts, [*starts[1:], len(chars)], strict=True)]
+    words = [
+        (
+            span["size"],
+            min(char["bbox"][0] for char in part),
+            max(char["bbox"][2] for char in part),
+            part[0]["origin"][1],
+            "".join(char["c"] for char in part).strip(),
+        )
+        for part in parts
+    ]
+    if len(words) > 1 and all(CHORD_SHAPE.match(word[4]) for word in words):
+        return words
+    return [(span["size"], span["bbox"][0], span["bbox"][2], span["origin"][1], text)]
+
+
 def chord_size(path: pathlib.Path) -> float:
     """Find the chord size of a whole PDF.
 
@@ -343,12 +368,13 @@ def chord_size(path: pathlib.Path) -> float:
 
     """
     words = [
-        (span["size"], span["text"])
+        (word[0], word[4])
         for page in pdftext.read(path)
-        for block in page.get_text("dict")["blocks"]
+        for block in page.get_text("rawdict")["blocks"]
         for line in block.get("lines", [])
         for span in line["spans"]
-        if span["text"].strip() and not any(ord(c) in PRIVATE_USE for c in span["text"])
+        for word in _span_words(span)
+        if not any(ord(c) in PRIVATE_USE for c in word[4])
     ]
     size = chord_size_of(words)
     if size is None:
@@ -454,7 +480,7 @@ def _page_marks(
                         if c["c"] in SIGN_CHARS
                     ]
                 else:
-                    words.append((span["size"], span["bbox"][0], span["bbox"][2], span["origin"][1], text))
+                    words.extend(_span_words(span))
     return words, glyphs, signs_here
 
 
@@ -544,7 +570,11 @@ def _line_start(
     opening = start
     start = max([
         start,
-        *(end for end, y, _ in marks.signs_here if above + space * 4 < y <= staff_top + 1 and end < start + marks.top * 4),
+        *(
+            end
+            for end, y, middle in marks.signs_here
+            if above + space * 4 < y <= staff_top + 1 and opening < middle <= (opening + bars[0]) / 2
+        ),
     ])
     return start, opening
 

@@ -91,6 +91,53 @@ def staff_text(inner: str) -> re.Pattern[str]:
 
 HIDDEN = "<visible>0</visible>"
 
+INLINE_SIGNS = {"\ue047": "segno", "𝄋": "segno", "\ue048": "coda", "𝄌": "coda"}
+
+
+def inline_signs(text: str) -> str:
+    """Separate cue symbols from words so signs receive native size and placement.
+
+    Returns:
+        Score text with each inline sign carried by its own marker.
+
+    """
+    count = 0
+
+    def cue(found: re.Match[str]) -> tuple[str, str]:
+        nonlocal count
+        symbols: list[str] = []
+
+        def symbol(glyph: re.Match[str]) -> str:
+            symbols.append(glyph[1] or INLINE_SIGNS[glyph[0]])
+            return ""
+
+        body = re.sub(r"<sym>(segno|coda)</sym>|[" + "".join(INLINE_SIGNS) + "]", symbol, found[0])
+        if not symbols:
+            return "", body
+        markers = []
+        for name in symbols:
+            count += 1
+            measure = text[text.rfind("<Measure", 0, found.start()) : text.find("</Measure>", found.end())]
+            existing = [
+                marker
+                for marker in re.findall(r"<Marker>.*?</Marker>", measure, flags=re.DOTALL)
+                if f"<sym>{name}</sym>" in marker and f"<markerType>{LABELS[name]}</markerType>" in marker
+            ]
+            label = re.search(r"<label>(.*?)</label>", existing[0]) if existing else None
+            markers.append(sign_marker(name, label[1] if label is not None else f"muse-cue-sign-{count}"))
+        if not re.sub(r"<[^>]+>", "", body).strip():
+            body = ""
+        return "".join(markers), body
+
+    for found in reversed(list(re.finditer(r"<StaffText>.*?</StaffText>", text, flags=re.DOTALL))):
+        markers, body = cue(found)
+        if markers:
+            start = text.rfind("<voice>", 0, found.start())
+            if start < 0 or start < text.rfind("</voice>", 0, found.start()):
+                start = found.start()
+            text = text[:start] + markers + text[start : found.start()] + body + text[found.end() :]
+    return text
+
 
 def kept_hidden(element: str, replaced: str) -> str:
     """Carry an invisible staff text's visibility onto the element that replaces it: a sign added unprinted plays unseen.

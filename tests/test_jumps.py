@@ -247,8 +247,10 @@ def test_native_route_labels_and_repeat_settings_survive_the_import(tmp_path: pa
 
 @pytest.mark.musescore
 @pytest.mark.parametrize("play_repeats", [False, True])
+@pytest.mark.parametrize("ending", ["end", "fine", "coda"])
 def test_jump_repeat_policy_matches_musescore(
     tmp_path: pathlib.Path,
+    ending: str,
     *,
     play_repeats: bool,
 ) -> None:
@@ -259,10 +261,17 @@ def test_jump_repeat_policy_matches_musescore(
     score.bars[0].repeat_start = True
     score.bars[1].repeat_end = True
     score.bars[3].da_capo = True
-    score.bars[3].jump_until = "end"
+    score.bars[3].jump_until = ending
     score.bars[3].jump_play_repeats = play_repeats
+    score.bars[1].fine = ending == "fine"
+    score.bars[1].to_coda = ending == "coda"
+    score.bars[4].coda = ending == "coda"
     score.bars[4].repeat_start = True
     score.bars[5].repeat_end = True
+    replay = [1, 2, 1, 2] if play_repeats else [1, 2]
+    tails = {"end": [3, 4, 5, 6, 5, 6], "fine": [], "coda": [5, 6, 5, 6]}
+    route = [1, 2, 1, 2, 3, 4, *replay, *tails[ending]]
+    assert navigate.expected_order(score) == route
     xml, built, unrolled = (tmp_path / name for name in ("song.musicxml", "song.mscz", "unrolled.mscx"))
     xml.write_text(musicxml.write(score), encoding="utf-8")
     port.run("-o", str(built), str(xml))
@@ -272,5 +281,5 @@ def test_jump_repeat_policy_matches_musescore(
         sorted(int(pitch.text or 0) for pitch in measure.findall(".//Note/pitch"))
         for measure in ET.parse(unrolled).findall("Score/Staff/Measure")
     ]
-    expected = [navigate.signature(score.bars[number - 1], 0) for number in navigate.expected_order(score)]
+    expected = [navigate.signature(score.bars[number - 1], 0) for number in route]
     assert played == expected
