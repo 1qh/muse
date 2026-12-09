@@ -2,6 +2,7 @@
 
 import json
 import pathlib
+import shutil
 import subprocess
 import threading
 import time
@@ -395,9 +396,12 @@ def test_a_trial_run_names_its_own_records_folder(tmp_path: pathlib.Path, monkey
         buildcache.require_own_state(scratch)
     sheets = tmp_path / "sheets"
     sheets.mkdir()
-    subprocess.run(["git", "init", "-q", str(sheets)], check=True)
+    git = shutil.which("git")
+    assert git is not None
+    subprocess.run([git, "init", "-q", str(sheets)], check=True)
     subprocess.run(
-        ["git", "-C", str(sheets), "remote", "add", "origin", "https://github.com/owner/muse-sheets.git"], check=True
+        [git, "-C", str(sheets), "remote", "add", "origin", "https://github.com/owner/muse-sheets.git"],
+        check=True,
     )
     buildcache.require_own_state(sheets)
     monkeypatch.setenv("MUSE_BUILD_STATE", str(tmp_path / "state"))

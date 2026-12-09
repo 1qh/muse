@@ -165,7 +165,7 @@ def require_own_state(sheets: pathlib.Path) -> None:
         SystemExit: A trial run names no records folder of its own.
 
     """
-    if os.environ.get("MUSE_BUILD_STATE"):
+    if os.environ.get("MUSE_BUILD_STATE", ""):
         return
     git = toolpath.which("git")
     if git is None:

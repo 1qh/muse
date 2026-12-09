@@ -6,11 +6,7 @@ import tempfile
 
 import pytest
 
-
-def pytest_configure(config: pytest.Config) -> None:
-    """Give the whole test run its own build records folder: a test run is a trial, never the published records."""
-    del config
-    os.environ["MUSE_BUILD_STATE"] = tempfile.mkdtemp(prefix="muse-test-build-state-")
+os.environ["MUSE_BUILD_STATE"] = tempfile.mkdtemp(prefix="muse-test-build-state-")
 
 
 @pytest.fixture
