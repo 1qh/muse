@@ -9,6 +9,7 @@ import concurrent.futures
 import copy
 import functools
 import hashlib
+import itertools
 import json
 import os
 import pathlib
@@ -52,7 +53,6 @@ class SourceOptions(TypedDict, total=False):
 
 
 LINE_SHARE = 0.93
-WIDE_BAR_SHARE = 0.6
 WIDE_PAGE = 200.0
 STALL_ROUNDS = 6
 BALANCE_ROUNDS = 3
@@ -434,6 +434,53 @@ def blocks_of(score: Score, variant: str | None) -> list[list[int]]:
     return joined
 
 
+def _plan_block(
+    block: list[int],
+    boundaries: set[int],
+    wide: set[int],
+    judged: Callable[..., tuple[int, float]],
+) -> set[int]:
+    count = len(block)
+    best: dict[int, tuple[int, int, float, int]] = {0: (0, 0, 0.0, -1)}
+    for end in range(1, count + 1):
+        for begin in range(end):
+            if any(block[begin] < edge <= block[end - 1] for edge in boundaries):
+                continue
+            before = best.get(begin)
+            if before is None:
+                continue
+            breaks, cost = judged(
+                block[begin:end],
+                opens_block=begin == 0,
+                ends_block=end == count,
+                lone_allowed=count == 1 or (end - begin == 1 and block[begin] in wide),
+            )
+            option = (before[0] + breaks, before[1] + 1, before[2] + cost, begin)
+            current = best.get(end)
+            if current is None or option[:3] < current[:3]:
+                best[end] = option
+    starts: set[int] = set()
+    at = count
+    while at > 0:
+        chosen = best[at]
+        starts.add(block[chosen[3]])
+        at = chosen[3]
+    return starts
+
+
+def _repeat_boundaries(score: Score) -> set[int]:
+    starts, ends = port.repeat_edges(score)
+    return {number - 1 for number in starts} | {number for number in ends if number < len(score.bars)}
+
+
+def _forced_single_bars(blocks: list[list[int]], boundaries: set[int]) -> set[int]:
+    forced: set[int] = set()
+    for block in blocks:
+        edges = sorted({block[0], block[-1] + 1, *(edge for edge in boundaries if block[0] < edge <= block[-1])})
+        forced.update(first for first, stop in itertools.pairwise(edges) if stop - first == 1)
+    return forced
+
+
 def plan(score: Score, widths: list[float], room: float, variant: str | None = None) -> set[int]:
     """1-based line starts: per section, the break set with fewest rule breaks.
 
@@ -444,11 +491,14 @@ def plan(score: Score, widths: list[float], room: float, variant: str | None = N
 
     """
     cap = room * LINE_SHARE
-    wide = {index for index, bar_width in enumerate(widths) if bar_width >= WIDE_BAR_SHARE * cap}
-    score.wide_bars = {index + 1 for index in wide}
+    wide = {index for index, bar_width in enumerate(widths) if bar_width >= port.WIDE_BAR_SHARE * cap}
     tied = [port.tied_out(bar) for bar in score.bars]
     empty = [not piano.has_notes(bar) for bar in score.bars]
     chorded = [bool(bar.chords) or bar.source_line for bar in score.bars]
+    boundaries = _repeat_boundaries(score)
+    blocks = blocks_of(score, variant)
+    wide.update(_forced_single_bars(blocks, boundaries))
+    score.wide_bars = {index + 1 for index in wide}
 
     def width(line: list[int]) -> float:
         """Measure a line's width once its empty bars are evened to the widest of them, as they will be.
@@ -477,29 +527,8 @@ def plan(score: Score, widths: list[float], room: float, variant: str | None = N
         return breaks, cost
 
     starts: set[int] = set()
-    for block in blocks_of(score, variant):
-        count = len(block)
-        best: dict[int, tuple[int, int, float, int]] = {0: (0, 0, 0.0, -1)}
-        for end in range(1, count + 1):
-            for begin in range(end):
-                before = best.get(begin)
-                if before is None:
-                    continue
-                breaks, cost = judged(
-                    block[begin:end],
-                    opens_block=begin == 0,
-                    ends_block=end == count,
-                    lone_allowed=count == 1 or (end - begin == 1 and block[begin] in wide),
-                )
-                option = (before[0] + breaks, before[1] + 1, before[2] + cost, begin)
-                current = best.get(end)
-                if current is None or option[:3] < current[:3]:
-                    best[end] = option
-        at = count
-        while at > 0:
-            chosen = best[at]
-            starts.add(block[chosen[3]])
-            at = chosen[3]
+    for block in blocks:
+        starts.update(_plan_block(block, boundaries, wide, judged))
     return {index + 1 for index in starts}
 
 
@@ -992,6 +1021,7 @@ def _final_problems(sheet: Sheet, score_path: pathlib.Path, probe: pathlib.Path)
     )
     problems += port.short_line_problems(port.rows(sheet.score))
     problems += port.chord_starts(score_path, sheet.score)
+    problems += port.lone_bar_problems(score_path, probe)
     return problems
 
 

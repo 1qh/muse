@@ -2,6 +2,7 @@
 # Time songs built one after another, each alone, into scratch folders that never touch the published sheets or their records.
 # usage: time-songs.sh <sources joined with :> <scratch dir> <song>...; exits non-zero if any build fails.
 set -eu
+sh "${HOME}/book/tool-preflight.sh" muse-build
 [ "$#" -ge 3 ] || {
   echo "usage: time-songs.sh <sources> <scratch dir> <song>..." >&2
   exit 2

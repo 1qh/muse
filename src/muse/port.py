@@ -15,7 +15,20 @@ import zipfile
 from typing import TYPE_CHECKING, NamedTuple, TypedDict
 from xml.sax.saxutils import escape
 
-from muse import buildcache, chordnames, chordseat, jumps, launch, mode, musicxml, pdfcheck, pdftext, pdfwrite, piano
+from muse import (
+    buildcache,
+    chordnames,
+    chordseat,
+    jumps,
+    launch,
+    mode,
+    musicxml,
+    pdfcheck,
+    pdftext,
+    pdfwrite,
+    piano,
+    scorefile,
+)
 from muse.audio import TimedChord, TimedText
 from muse.model import InstrumentChange, all_voices
 
@@ -32,6 +45,7 @@ PAGE_FILL = mode.pick(0.85, 0.0)
 MAX_WORKERS = 10
 SIZE_STEP = 0.05
 WIDE_BARS_TAG = "museWideBars"
+WIDE_BAR_SHARE = 0.6
 SIGN_CLEARANCE = 3.0
 TARGET_HOLD = '<autoplace>0</autoplace><offset x="1" y="-3"/>'
 SIGN_STEP = -6
@@ -863,6 +877,106 @@ def wide_bars_of(text: str) -> set[int]:
     return {int(number) for number in found.group(1).split(",") if number} if found else set()
 
 
+def repeat_edges(score: Score) -> tuple[set[int], set[int]]:
+    """Locate repeat edges.
+
+    Returns:
+        Repeat openings and final ending closures as 1-based bars.
+
+    """
+    openings = {bar.number for bar in score.bars if bar.repeat_start}
+    endings: set[int] = set()
+    for index, bar in enumerate(score.bars):
+        if not bar.repeat_end:
+            continue
+        last = index
+        position = index + 1
+        while position < len(score.bars) and bool(score.bars[position].volta):
+            last = position
+            while last + 1 < len(score.bars) and not score.bars[last].volta_stop:
+                last += 1
+            position = last + 1
+        endings.add(score.bars[last].number)
+    return openings, endings
+
+
+def repeat_line_problems(score: Score, opening: set[int]) -> list[str]:
+    """Refuse repeat edges inside lines.
+
+    Returns:
+        Findings with bar numbers.
+
+    """
+    starts, ends = repeat_edges(score)
+    return [f"bar {bar}: repeat opens inside a line" for bar in sorted(starts - opening)] + [
+        f"bar {bar}: repeat closes inside a line"
+        for bar in sorted(ends)
+        if bar < len(score.bars) and bar + 1 not in opening
+    ]
+
+
+def _ending_spans(measures: list[ET.Element]) -> dict[int, int]:
+    endings: dict[int, int] = {}
+    for number, measure in enumerate(measures, 1):
+        for spanner in measure.iter("Spanner"):
+            if spanner.get("type") != "Volta" or spanner.find("Volta") is None:
+                continue
+            length = spanner.findtext("next/location/measures")
+            if length is None:
+                msg = f"bar {number}: ending has no measure span"
+                raise ValueError(msg)
+            last = number + int(length) - 1
+            if not number <= last <= len(measures):
+                msg = f"bar {number}: ending closes outside the score at bar {last}"
+                raise ValueError(msg)
+            endings[number] = last
+    return endings
+
+
+def _staff_repeat_problems(measures: list[ET.Element], opening: set[int]) -> list[str]:
+    failures: list[str] = []
+    endings = _ending_spans(measures)
+    for number, measure in enumerate(measures, 1):
+        if measure.find("startRepeat") is not None and number not in opening:
+            failures.append(f"bar {number}: repeat opens inside a line")
+        if measure.find("endRepeat") is not None:
+            last = number
+            while last + 1 in endings:
+                last = endings[last + 1]
+            if last < len(measures) and last + 1 not in opening:
+                failures.append(f"bar {last}: repeat closes inside a line")
+    return failures
+
+
+def repeat_file_problems(path: pathlib.Path) -> list[str]:
+    """Judge repeat edges from every saved staff.
+
+    Returns:
+        Findings for repeat edges inside lines, including inserted repeats.
+
+    """
+    staves = scorefile.staves(scorefile.root_of(path))
+    opening = {1}
+    for number, measure in enumerate(staves[0].findall("Measure"), 1):
+        if any(node.findtext("subtype") in {"line", "page"} for node in measure.iter("LayoutBreak")):
+            opening.add(number + 1)
+    return [failure for staff in staves for failure in _staff_repeat_problems(staff.findall("Measure"), opening)]
+
+
+def _forced_silent_lines(score: Score, opening: set[int], wide: set[int]) -> set[int]:
+    starts, ends = repeat_edges(score)
+    boundaries = {1, len(score.bars) + 1, *starts, *(number + 1 for number in ends)}
+    boundaries.update(block[0] + 1 for block in sections(score))
+    return {
+        number
+        for number in opening & wide & boundaries
+        if number + 1 in boundaries
+        and number + 1 in opening | {len(score.bars) + 1}
+        and not any(event.heads for voice in all_voices(score.bars[number - 1]) for event in voice)
+        and not score.bars[number - 1].chords
+    }
+
+
 def line_findings(score: Score, opening: set[int], bare: set[int], wide: set[int]) -> list[str]:
     """Judge the line rules, 1 home for the layout and the gate.
 
@@ -878,12 +992,49 @@ def line_findings(score: Score, opening: set[int], bare: set[int], wide: set[int
     labels = {bar.number for bar in score.bars if piano.label_of(bar)}
     after_mark = {bar + 1 for bar in opening & marks if bar > 1}
     sourced = {bar.number for bar in score.bars if bar.source_line}
+    silent = _forced_silent_lines(score, opening, wide)
     lone = [f"bar {first}: lone bar on a line" for first in piano.lone_lines(sorted(opening), len(score.bars), wide)]
     return (
-        [f"bar {bar}: line starts without its chord" for bar in sorted(bare - marks - sourced)]
+        [f"bar {bar}: line starts without its chord" for bar in sorted(bare - marks - sourced - silent)]
         + [f"bar {bar}: lyric label inside a line" for bar in sorted(labels - opening - tied_in - after_mark)]
         + lone
+        + repeat_line_problems(score, opening)
     )
+
+
+def _printed_line_room(score_path: pathlib.Path) -> float:
+    with zipfile.ZipFile(score_path) as archive:
+        widths = {
+            float(node.text)
+            for name in archive.namelist()
+            if "/" not in name and name.endswith((".mss", ".mscx"))
+            for node in ET.fromstring(archive.read(name)).iter("pagePrintableWidth")
+            if node.text is not None
+        }
+    if len(widths) != 1 or min(widths) <= 0:
+        msg = f"{score_path.name}: score must state one positive pagePrintableWidth"
+        raise ValueError(msg)
+    return widths.pop() * chordseat.POINTS_PER_INCH
+
+
+def lone_bar_problems(score_path: pathlib.Path, pdf: pathlib.Path) -> list[str]:
+    """Require every lone bar to occupy at least 60% of a rendered line.
+
+    Returns:
+        Findings for short lone bars, regardless of wide-bar metadata.
+
+    """
+    lines = [row for row in chordseat.bar_rows(chordseat.score_text(score_path)[1]) if row]
+    if not any(len(row) == 1 for row in lines):
+        return []
+    measures = chordseat.measure_boxes(pdf.with_suffix(".mpos"))
+    widths = [sum(measures[number - 1]["w"] for number in row) for row in lines]
+    room = _printed_line_room(score_path)
+    return [
+        f"bar {row[0]}: lone bar prints below 60% of a line"
+        for row, width in zip(lines, widths, strict=True)
+        if len(row) == 1 and width < WIDE_BAR_SHARE * room
+    ]
 
 
 def chord_starts(score_path: pathlib.Path, score: Score) -> list[str]:

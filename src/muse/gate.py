@@ -39,6 +39,7 @@ from muse import (
     port,
     render,
     scorefile,
+    spelling,
     toolpath,
     verify,
 )
@@ -408,10 +409,26 @@ def _even_bar_checks(guarded: Guard, src: pathlib.Path, out: pathlib.Path, work:
 
 def _line_checks(guarded: Guard, out: pathlib.Path, work: pathlib.Path, song: Song, score: Score) -> None:
     sheet = work / f"{song.name}-piano-final.mscz"
+    guarded("chord spelling piano", lambda: spelling.problems(sheet))
+    guarded("chord spelling original", lambda: spelling.problems(out / song.score_file))
+    guarded("repeat edges piano", lambda: port.repeat_file_problems(sheet))
+    guarded("repeat edges original", lambda: port.repeat_file_problems(out / song.score_file))
+    if song.direction:
+        guarded("chord spelling tone", lambda: spelling.problems(work / f"{song.name}-{port.TONE}.mscz"))
+        guarded("repeat edges tone", lambda: port.repeat_file_problems(work / f"{song.name}-{port.TONE}.mscz"))
     guarded("line start piano", lambda: port.chord_starts(sheet, score))
     guarded("line start original", lambda: port.chord_starts(out / song.score_file, score))
+    guarded("lone bar width piano", lambda: port.lone_bar_problems(sheet, measured(out / song.piano_pdf, work)))
+    guarded(
+        "lone bar width original",
+        lambda: port.lone_bar_problems(out / song.score_file, measured(out / song.original_pdf, work)),
+    )
     if song.direction:
         guarded("line start tone", lambda: port.chord_starts(work / f"{song.name}-{port.TONE}.mscz", score))
+        guarded(
+            "lone bar width tone",
+            lambda: port.lone_bar_problems(work / f"{song.name}-{port.TONE}.mscz", measured(out / song.tone_pdf, work)),
+        )
     guarded("chord seat piano", lambda: chordseat.problems(sheet, measured(out / song.piano_pdf, work)))
     guarded(
         "chord seat original",
@@ -582,6 +599,8 @@ def cached_check(src: pathlib.Path, out: pathlib.Path, work: pathlib.Path) -> tu
     outputs = sorted(path for path in (out / info.name).iterdir() if path.is_file()) + (
         [] if info.orchestral else [work / f"{info.name}-piano-final.mscz"]
     )
+    if not info.orchestral and info.direction:
+        outputs.append(work / f"{info.name}-{port.TONE}.mscz")
     key = gate_key(src)
     state = buildcache.load(info.name)
     if buildcache.fresh(state.get("gate"), key, outputs, root=out):

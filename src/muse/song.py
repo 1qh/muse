@@ -13,7 +13,7 @@ from fractions import Fraction
 
 import pymupdf
 
-from muse import audio, bravura, leland, orchestral, symbolfont, writerfile
+from muse import audio, bravura, leland, orchestral, spelling, symbolfont, writerfile
 from muse.audio import TimedChord
 from muse.model import Orchestra, Score, UnknownEncodingError, is_jump
 from muse.smufl import PRIVATE_USE
@@ -406,6 +406,7 @@ def decode(path: pathlib.Path) -> Score:
         bar.source_line = bar.new_system
     apply_corrections(path, score)
     settle_jump_ends(score)
+    spelling.normalize(score)
     return score
 
 

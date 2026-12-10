@@ -356,7 +356,7 @@ def stopped_process_lines[P: ProcessStatus](processes: list[P], elapsed: float) 
                     f"pid {process.pid} parent pid {process.ppid()} cmdline {json.dumps(process.cmdline())} "
                     f"build elapsed {elapsed:.1f}s: stopped (state T): send SIGCONT to resume, or find the sender",
                 )
-        except (psutil.NoSuchProcess, psutil.AccessDenied):
+        except psutil.NoSuchProcess, psutil.AccessDenied:
             continue
     return lines
 
@@ -725,6 +725,10 @@ def main() -> None:
             "python -m muse.build <sources> <sheets> <work> [song names] [--publish]",
         )
         args = [arg for arg in args if arg != "--publish"]
+        subprocess.check_call([
+            str(pathlib.Path.home() / "book/tool-preflight.sh"),
+            "muse-build",
+        ])
         buildcache.require_own_state(pathlib.Path(args[1]))
     faulthandler.register(signal.SIGUSR1, all_threads=True)
     if child_mode:

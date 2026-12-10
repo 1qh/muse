@@ -9,7 +9,7 @@ from fractions import Fraction
 from typing import TYPE_CHECKING
 from xml.sax.saxutils import escape
 
-from muse import chordnames
+from muse import chordnames, spelling
 from muse.model import all_voices, is_jump
 
 if TYPE_CHECKING:
@@ -682,6 +682,7 @@ def times(score: Score) -> list[tuple[int, int] | None]:
 
 
 def write(score: Score) -> str:
+    spelling.normalize(score)
     parts = '<score-part id="P1"><part-name print-object="no"></part-name></score-part>'
     for number, staff in enumerate(score.others, 2):
         hidden = ' print-object="no"' if not staff.name else ""

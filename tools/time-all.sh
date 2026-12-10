@@ -12,6 +12,7 @@ published=${2:?usage: time-all.sh <sources> <published sheets repo> <scratch dir
 scratch=${3:?usage: time-all.sh <sources> <published sheets repo> <scratch dir>}
 here=$(CDPATH='' cd -- "$(dirname -- "$0")" && pwd)
 repo=$(dirname -- "${here}")
+sh "${HOME}/book/tool-preflight.sh" muse-build
 found=$(find "${published}" -mindepth 1 -maxdepth 1 -type d ! -name '.*' -exec basename {} \;) || exit 1
 songs=$(sort << EOF
 ${found}
