@@ -105,7 +105,8 @@ def test_batch_repairs_every_pdf_output(monkeypatch: pytest.MonkeyPatch, tmp_pat
 def test_fullscore_export_through_port_repairs_pdf(monkeypatch: pytest.MonkeyPatch, tmp_path: pathlib.Path) -> None:
     path = tmp_path / "fullscore.pdf"
 
-    def mscore(_args: list[str], _seconds: int) -> subprocess.CompletedProcess[str]:
+    def mscore(_args: list[str], _seconds: int, *, check: bool) -> subprocess.CompletedProcess[str]:
+        assert check
         write_pdf(path, b"3 beginbfchar\n<41> <00CF>\n<42> <00D0>\n<43> <00D1>\nendbfchar")
         return subprocess.CompletedProcess(_args, 0, "", "")
 

@@ -247,10 +247,15 @@ def test_pdf_chord_geometry_keeps_the_existing_single_chord_rule(monkeypatch: py
     assert verify.chord_beat_problems(pathlib.Path("Tune-C.pdf"), pathlib.Path("final.mscz"))
 
 
-def final_archive(path: pathlib.Path) -> None:
+def final_archive(path: pathlib.Path, pitch: int = 72) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     with zipfile.ZipFile(path, "w") as archive:
-        archive.writestr("score.mscx", "<museScore><Score><Tempo><text>quarter = 60</text></Tempo></Score></museScore>")
+        archive.writestr(
+            "score.mscx",
+            "<museScore><Score><Tempo><text>quarter = 60</text></Tempo>"
+            '<Staff id="1"><Measure><voice><Chord><Note>'
+            f"<pitch>{pitch}</pitch></Note></Chord></voice></Measure></Staff></Score></museScore>",
+        )
 
 
 @pytest.mark.parametrize("checker", ["verify", "inverse", "inverse_transposed"])
@@ -272,7 +277,7 @@ def test_audio_structural_entrypoints_accept_and_reject_notes(
             encoding="utf-8",
         )
     final = tmp_path / "Tune" / ("Tune-D.mscz" if transposed else "Tune-C.mscz")
-    final_archive(final)
+    final_archive(final, 74 if corrupt or transposed else 72)
     step = "D" if corrupt else "C"
     xml = (
         '<score-partwise><part id="P1"><measure number="1"><attributes>'
@@ -291,7 +296,7 @@ def test_audio_structural_entrypoints_accept_and_reject_notes(
             options = json.loads(args[args.index("--transpose") + 1])
             assert options["targetKey"] == 0
             assert options["direction"] == "down"
-            final_archive(target)
+            final_archive(target, 74 if corrupt else 72)
         else:
             target.write_text(xml, encoding="utf-8")
 

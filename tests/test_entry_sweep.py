@@ -121,9 +121,9 @@ def test_entry_proves_its_tools_before_work(
     """Refuse the last dependency with no input paths supplied and name that tool."""
     seen: list[str | None] = []
 
-    def answers(command: str | None) -> bool:
+    def failure(command: str | None) -> str:
         seen.append(command)
-        return command != tools[ENTRY_LAST_TOOL]
+        return "tool refused" if command == tools[ENTRY_LAST_TOOL] else ""
 
     def mscore_command() -> str:
         return "mscore"
@@ -137,7 +137,7 @@ def test_entry_proves_its_tools_before_work(
     def audio_sources(_folder: pathlib.Path) -> list[pathlib.Path]:
         return [pathlib.Path("Audio-Song-C.audio"), pathlib.Path("PDF-Song-C.pdf")]
 
-    monkeypatch.setattr(launch, "tool_answers", answers)
+    monkeypatch.setattr(launch, "tool_failure", failure)
     monkeypatch.setattr(launch, "mscore_command", mscore_command)
     monkeypatch.setattr(gate, "homr_command", homr_command)
     monkeypatch.setattr(toolpath, "which", which)
@@ -171,11 +171,11 @@ def test_report_needs_no_external_tools(
         calls.append(src)
         return ["bars 0 flags 0"]
 
-    def answers(command: str | None) -> bool:
+    def failure(command: str | None) -> str:
         pytest.fail(f"report unexpectedly probes {command}")
 
     monkeypatch.setattr(report, "lines", lines)
-    monkeypatch.setattr(launch, "tool_answers", answers)
+    monkeypatch.setattr(launch, "tool_failure", failure)
     monkeypatch.setattr(sys, "argv", ["muse.report", source])
     saved = {stop: signal.getsignal(stop) for stop in launch.TERMINAL_STOPS}
     try:

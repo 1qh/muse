@@ -64,15 +64,15 @@ def ignore_terminal_stops() -> None:
         signal.signal(stop, signal.SIG_IGN)
 
 
-def tool_answers(command: str | None) -> bool:
+def tool_failure(command: str | None) -> str:
     """Prove a tool starts and answers its help within the deadline.
 
     Returns:
-        Whether the tool answered successfully.
+        The refusal, empty after a successful answer.
 
     """
     if command is None or not command:
-        return False
+        return "no executable configured"
     try:
         done = subprocess.run(
             [command, "--help"],
@@ -81,9 +81,23 @@ def tool_answers(command: str | None) -> bool:
             check=False,
             stdin=subprocess.DEVNULL,
         )
-    except (OSError, subprocess.TimeoutExpired):
-        return False
-    return done.returncode == TOOL_SUCCESS_EXIT
+    except (OSError, subprocess.TimeoutExpired) as error:
+        return str(error)
+    return (
+        str(FailedRunError(done.returncode, done.args, done.stdout, done.stderr))
+        if done.returncode != TOOL_SUCCESS_EXIT
+        else ""
+    )
+
+
+def tool_answers(command: str | None) -> bool:
+    """Prove the tool answers its help successfully.
+
+    Returns:
+        Whether the help command succeeds.
+
+    """
+    return not tool_failure(command)
 
 
 def require_tools(*tools: tuple[str, str | None]) -> None:
@@ -94,8 +108,8 @@ def require_tools(*tools: tuple[str, str | None]) -> None:
 
     """
     for name, command in tools:
-        if not tool_answers(command):
-            msg = f"{name} does not run (named {command!r}): install it or configure its executable"
+        if reason := tool_failure(command):
+            msg = f"{name} does not run (named {command!r}): {reason}; install it or configure its executable"
             raise SystemExit(msg)
 
 
@@ -494,6 +508,30 @@ LOG_NAME = re.compile(r"MuseScore_(\d{6}_\d{6})\.log")
 CONVERSION = re.compile(r"ConverterController::convertFile \| in: (.+?), out: ")
 
 
+def conversion_errors(roots: list[pathlib.Path], start: float, end: float) -> str:
+    """Read errors from this conversion's own logs before cleanup.
+
+    Returns:
+        MuseScore's errors, restricted to logs whose conversions belong to this launch.
+
+    """
+    errors = []
+    if not roots or not LOGS.is_dir():
+        return ""
+    for log in LOGS.iterdir():
+        named = LOG_NAME.fullmatch(log.name)
+        if not named or not start <= time.mktime(time.strptime(named[1], "%y%m%d_%H%M%S")) <= end:
+            continue
+        try:
+            text = log.read_text(encoding="utf-8", errors="replace")
+        except FileNotFoundError:
+            continue
+        reads = CONVERSION.findall(text)
+        if reads and all(any(pathlib.Path(read).resolve().is_relative_to(root) for root in roots) for read in reads):
+            errors.extend(line for line in text.splitlines() if "| ERROR |" in line)
+    return "\n".join(errors)
+
+
 def mscore(
     args: list[str],
     timeout: float,
@@ -506,10 +544,20 @@ def mscore(
     Returns:
         The finished MuseScore run.
 
+    Raises:
+        FailedRunError: A checked run exits nonzero, carrying stderr and native log errors.
+
     """
     began = time.time()
     try:
-        return heavy([command or mscore_command(), *args], timeout, check=check, env=mscore_environment())
+        done = heavy([command or mscore_command(), *args], timeout, env=mscore_environment())
+        if done.returncode:
+            detail = conversion_errors(roots_of(args), began - 1, time.time() + 1)
+            if detail:
+                done.stderr = "\n".join(filter(None, (done.stderr, detail)))
+            if check:
+                raise FailedRunError(done.returncode, done.args, done.stdout, done.stderr)
+        return done
     finally:
         drop_own_logs(roots_of(args), began - 1, time.time() + 1)
 
@@ -642,7 +690,10 @@ class Server:
                 raise self._died()
             if line.startswith(ident + " "):
                 answer = line[len(ident) + 1 :]
-                return "" if answer == "ok" else answer.removeprefix("failed ")
+                if answer == "ok":
+                    return ""
+                note = "".join(self.errors).strip()[-FAILED_RUN_TAIL:]
+                return f"{answer.removeprefix('failed ')}; stderr: {note or 'it printed nothing'}"
             self.stray.append(line)
             del self.stray[:-STDERR_KEPT]
 
@@ -685,7 +736,8 @@ def require_serve(command: str | None = None) -> None:
         text=True,
     )
     if shown.returncode:
-        msg = f"{found}: serve capability check failed: --help exited {shown.returncode}"
+        failure = FailedRunError(shown.returncode, shown.args, shown.stdout, shown.stderr)
+        msg = f"{found}: serve capability check failed: --help exited {shown.returncode}: {failure}"
         raise RuntimeError(msg)
     if SERVE_FLAG not in shown.stdout:
         msg = f"{found} has no {SERVE_FLAG}: install the fork's MuseScore (1qh/MuseScore)"

@@ -1161,6 +1161,17 @@ def line_texts(text: str) -> list[tuple[list[str], list[str]]]:
     return found
 
 
+def cue_occurrences(words: str, cue: str) -> int:
+    """Count consecutive whole-word occurrences of a printed span in a cue.
+
+    Returns:
+        The number of occurrences.
+
+    """
+    span, cue_words = words.split(), cue.split()
+    return sum(cue_words[at : at + len(span)] == span for at in range(len(cue_words) - len(span) + 1))
+
+
 def in_cue(words: str, cue: str) -> bool:
     """Whether a printed span's words are whole, consecutive words of a cue.
 
@@ -1170,8 +1181,31 @@ def in_cue(words: str, cue: str) -> bool:
         Whether the cue holds the span's words as words.
 
     """
-    span, cue_words = words.split(), cue.split()
-    return any(cue_words[at : at + len(span)] == span for at in range(len(cue_words) - len(span) + 1))
+    return cue_occurrences(words, cue) > 0
+
+
+def cue_roles(spans: list[tuple[str, pymupdf.Rect]], below: list[str], above: list[str]) -> dict[int, bool]:
+    """Assign repeated spans by vertical order when every written occurrence is present.
+
+    Incomplete counts retain both possible owners, preserving collision checks when ownership remains uncertain.
+
+    Returns:
+        Span indexes with proved roles: True below the upper staff, False above the lower staff.
+
+    """
+    grouped: dict[str, list[int]] = {}
+    for index, (words, _) in enumerate(spans):
+        if any(in_cue(words, cue) for cue in below) and any(in_cue(words, cue) for cue in above):
+            grouped.setdefault(words, []).append(index)
+    roles = {}
+    for words, indexes in grouped.items():
+        upper_count = sum(cue_occurrences(words, cue) for cue in below)
+        lower_count = sum(cue_occurrences(words, cue) for cue in above)
+        if len(indexes) != upper_count + lower_count:
+            continue
+        ordered = sorted(indexes, key=lambda index: (spans[index][1].y0, spans[index][1].x0))
+        roles.update({index: rank < upper_count for rank, index in enumerate(ordered)})
+    return roles
 
 
 def cue_spans(
@@ -1181,15 +1215,23 @@ def cue_spans(
 ) -> tuple[list[pymupdf.Rect], list[tuple[str, pymupdf.Rect]]]:
     """Split the spans between 2 lines into the upper line's cues below it and the lower line's cues above it.
 
-    A span whose words fit a cue of both lines stays in both, so a cue printed on both lines is still found close to
-    its twin; the check never compares a span with itself.
+    Complete repeated spans follow their written counts and vertical order. Uncertain spans retain both possible owners.
 
     Returns:
         The upper line's cue spans, and the lower line's cue spans with their words.
 
     """
-    mine = [box for words, box in spans if any(in_cue(words, cue) for cue in below)]
-    theirs = [(words, box) for words, box in spans if any(in_cue(words, cue) for cue in above)]
+    roles = cue_roles(spans, below, above)
+    mine = [
+        box
+        for index, (words, box) in enumerate(spans)
+        if roles.get(index, True) and any(in_cue(words, cue) for cue in below)
+    ]
+    theirs = [
+        (words, box)
+        for index, (words, box) in enumerate(spans)
+        if not roles.get(index, False) and any(in_cue(words, cue) for cue in above)
+    ]
     return mine, theirs
 
 

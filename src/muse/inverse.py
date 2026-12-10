@@ -13,9 +13,9 @@ import sys
 import xml.etree.ElementTree as ET
 from typing import TYPE_CHECKING
 
-from muse import chordnames, launch
+from muse import chordnames, launch, scorefile
 from muse.song import decode, song_of, sources
-from muse.verify import PC, bar_pitches, bar_roots, expected_keys, midi, same_keys, stored_chord_names
+from muse.verify import PC, bar_roots, expected_keys, midi, same_keys, stored_chord_names
 
 if TYPE_CHECKING:
     from muse.model import Bar
@@ -59,11 +59,11 @@ def check(src: pathlib.Path, out: pathlib.Path, work: pathlib.Path) -> list[str]
     keys = {k.text for k in root.iter("fifths") if k.text is not None and k.text}
     if not same_keys(keys, expected_keys(score, fifths)):
         problems.append(f"key {keys}")
-    for p_i, part in enumerate(root.findall("part")):
-        for m, bar in zip(part.findall("measure"), score.bars, strict=False):
+    for p_i, (part, staff) in enumerate(zip(root.findall("part"), scorefile.read(moved), strict=True)):
+        for m, bar, held in zip(part.findall("measure"), score.bars, staff, strict=True):
             voices = bar.voices if p_i == 0 else bar.others[p_i - 1].voices
             want = sorted(midi(h.step, h.alter, h.octave) + semis for v in voices for e in v for h in e.heads)
-            got = bar_pitches(m)
+            got = sorted(held.pitches)
             if want != got:
                 problems.append(f"bar {bar.number} part {p_i + 1}: {got} vs {want}")
             if p_i == 0:

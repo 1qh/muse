@@ -541,6 +541,26 @@ function undoRaises() {
     curScore.endCmd()
 }
 
+function lyricRows() {
+    var found = {}
+    var segment = curScore.firstSegment()
+    while (segment) {
+        for (var track = 0; track < 4; track++) {
+            var held = segment.elementAt(track)
+            if (!held || !held.lyrics) continue
+            var key = lineKey(segment.parent)
+            for (var n = 0; n < held.lyrics.length; n++) {
+                var lyric = held.lyrics[n]
+                if (!lyric.visible || !lyric.bbox) continue
+                if (!found[key]) found[key] = []
+                found[key].push({ x0: lyric.pagePos.x + lyric.bbox.x, x1: lyric.pagePos.x + lyric.bbox.x + lyric.bbox.width, bottom: lyric.pagePos.y + lyric.bbox.y + lyric.bbox.height })
+            }
+        }
+        segment = segment.next
+    }
+    return found
+}
+
 function raiseText(all) {
     // a line's cues, marks and tempi, in reading order, each started above every chord and every text already placed over the same span; automatic placement then stacks them and reserves their height
     var raised = {}
@@ -586,7 +606,7 @@ function raiseText(all) {
         bar = bar.nextMeasure
     }
     curScore.startCmd()
-    var under = {}
+    var under = lyricRows()
     for (var b2 = 0; b2 < below.length; b2++) {
         var lower = below[b2]
         withinLine(lower, ends)

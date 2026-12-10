@@ -88,10 +88,7 @@ def require_font(folders: tuple[pathlib.Path, ...] = FONT_DIRS) -> None:
 
 
 def run(*args: str) -> None:
-    done = launch.mscore(list(args), launch.LAUNCH_SECONDS)
-    if done.returncode:
-        msg = f"mscore {args}: {done.stderr[-400:]}"
-        raise RuntimeError(msg)
+    launch.mscore(list(args), launch.LAUNCH_SECONDS, check=True)
     for flag, output in itertools.pairwise(args):
         if flag in {"-o", "--export-to"} and pathlib.Path(output).suffix.lower() == ".pdf":
             pdfwrite.repair_unicode(pathlib.Path(output))
@@ -665,8 +662,13 @@ def after_attributes(measure: ET.Element) -> int:
         The index after the attributes, or 0 for a measure without any.
 
     """
-    attributes = measure.find("attributes")
-    return list(measure).index(attributes) + 1 if attributes is not None else 0
+    at = 0
+    for index, child in enumerate(measure):
+        if child.tag in {"note", "forward", "backup"}:
+            break
+        if child.tag == "attributes":
+            at = index + 1
+    return at
 
 
 def _timed_directions(measure: ET.Element, texts: list[Text]) -> None:
