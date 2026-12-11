@@ -8,10 +8,9 @@ from __future__ import annotations
 import dataclasses
 import pathlib
 import sys
-import xml.etree.ElementTree as ET
 from typing import TYPE_CHECKING
 
-from muse import launch
+from muse import launch, scorefile
 from muse.model import all_voices
 from muse.song import decode, song_of, sources
 from muse.verify import midi
@@ -152,9 +151,9 @@ def check(src: pathlib.Path, out: pathlib.Path, work: pathlib.Path) -> tuple[int
     info = song_of(src, score)
     song, semis = info.name, 0
     final = out / info.score_file
-    mscx = work / f"{song}-unrolled.mscx"
-    launch.mscore(["--unroll-repeats", "-o", str(mscx), str(final)], 240, check=True)
-    root = ET.parse(mscx).getroot()
+    unrolled = work / f"{song}-unrolled.mscz"
+    launch.mscore(["--unroll-repeats", "-o", str(unrolled), str(final)], 240, check=True)
+    root = scorefile.root_of(unrolled)
     staves = [st for st in root.iter("Staff") if st.find("Measure") is not None]
     played: list[list[int]] = [
         sorted(int(p.text or 0) for m in row for n in m.iter("Note") for p in n.findall("pitch"))

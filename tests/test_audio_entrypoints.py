@@ -340,7 +340,10 @@ def test_audio_navigation_uses_folded_occurrence_order(
     def mscore(args: list[str], _seconds: int, *, check: bool) -> None:
         assert check
         assert "--unroll-repeats" in args
-        pathlib.Path(args[args.index("-o") + 1]).write_text(xml, encoding="utf-8")
+        target = pathlib.Path(args[args.index("-o") + 1])
+        assert target.suffix == ".mscz"
+        with zipfile.ZipFile(target, "w") as archive:
+            archive.writestr("score.mscx", xml)
 
     monkeypatch.setattr(navigate.launch, "mscore", mscore)
     implied, rendered, problems = navigate.check(audio_source, tmp_path, tmp_path)

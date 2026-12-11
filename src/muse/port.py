@@ -993,9 +993,12 @@ def line_findings(score: Score, opening: set[int], bare: set[int], wide: set[int
     after_mark = {bar + 1 for bar in opening & marks if bar > 1}
     sourced = {bar.number for bar in score.bars if bar.source_line}
     silent = _forced_silent_lines(score, opening, wide)
-    lone = [f"bar {first}: lone bar on a line" for first in piano.lone_lines(sorted(opening), len(score.bars), wide)]
+    lone_bars = set(piano.lone_lines(sorted(opening), len(score.bars), wide))
+    starts, ends = repeat_edges(score)
+    forced = (starts | {number + 1 for number in ends}) - lone_bars
+    lone = [f"bar {first}: lone bar on a line" for first in sorted(lone_bars)]
     return (
-        [f"bar {bar}: line starts without its chord" for bar in sorted(bare - marks - sourced - silent)]
+        [f"bar {bar}: line starts without its chord" for bar in sorted(bare - marks - sourced - silent - forced)]
         + [f"bar {bar}: lyric label inside a line" for bar in sorted(labels - opening - tied_in - after_mark)]
         + lone
         + repeat_line_problems(score, opening)
