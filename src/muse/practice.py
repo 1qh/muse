@@ -6,6 +6,7 @@ usage: python -m muse.practice <sources joined with :> <work> <videos> <song>...
 from __future__ import annotations
 
 import json
+import math
 import os
 import pathlib
 import re
@@ -142,8 +143,74 @@ def entries(song: Song, work: pathlib.Path, videos: pathlib.Path) -> list[dict[s
     return [built]
 
 
+def vocal_entries(name: str, work: pathlib.Path, videos: pathlib.Path) -> list[dict[str, object]]:
+    """Build one manifest-backed vocal job from the favourite final score.
+
+    Returns:
+        The vocal job, including its requested transpose.
+
+    Raises:
+        SystemExit: the manifest lacks one matching favourite score.
+
+    """
+    manifest = json.loads(pathlib.Path(os.environ["MUSE_VOCAL_MANIFEST"]).read_text(encoding="utf-8"))
+    if not isinstance(manifest, list):
+        msg = "vocal manifest must contain a list"
+        raise SystemExit(msg)
+    matches = [row for row in manifest if isinstance(row, dict) and row.get("name") == name]
+    if len(matches) != 1:
+        msg = f"{name}: expected one manifest row"
+        raise SystemExit(msg)
+    row = matches[0]
+    variant, size = status.favourite_size(name)
+    score = final_score(work, name, variant, size)
+    if str(score) != row["score"]:
+        msg = f"{name}: manifest differs from favourite final score"
+        raise SystemExit(msg)
+    built: dict[str, object] = {"in": str(score), "out": str(videos / f"{name}-{row['target_key']}-vocal.mp4")}
+    if row["transpose"] is not None:
+        built["transpose"] = row["transpose"]
+    return [built]
+
+
+def vocal_mixes(made: list[dict[str, object]]) -> dict[str, dict[str, object]]:
+    """Read strict native mix entries before launching the app.
+
+    Returns:
+        Validated mixes keyed by output path.
+
+    Raises:
+        SystemExit: a stem, numeric gain or output entry is missing or invalid.
+
+    """
+    configured = json.loads(pathlib.Path(os.environ["MUSE_VOCAL_MIXES"]).read_text(encoding="utf-8"))
+    if not isinstance(configured, dict):
+        msg = "vocal mixes must contain an object"
+        raise SystemExit(msg)
+    mixes: dict[str, dict[str, object]] = {}
+    for one in made:
+        target = str(one["out"])
+        mix = configured.get(target)
+        if not isinstance(mix, dict):
+            msg = f"vocal mix entry missing or invalid: {target}"
+            raise SystemExit(msg)
+        stem, gain = mix.get("file"), mix.get("gain_db")
+        if (
+            not isinstance(stem, str)
+            or not pathlib.Path(stem).is_file()
+            or isinstance(gain, bool)
+            or not isinstance(gain, (int, float))
+            or not math.isfinite(gain)
+        ):
+            msg = f"vocal file and finite gain are required: {target}"
+            raise SystemExit(msg)
+        mixes[target] = mix
+    return mixes
+
+
 def export(made: list[dict[str, object]], app: str, videos: pathlib.Path) -> None:
     """Export one song with private score, video and temporary paths through shared launch admission."""
+    mixes = vocal_mixes(made) if "MUSE_VOCAL_MIXES" in os.environ else None
     with tempfile.TemporaryDirectory(prefix="practice-", dir=videos.resolve()) as folder:
         stage = pathlib.Path(folder)
         temporary = stage / "tmp"
@@ -158,13 +225,21 @@ def export(made: list[dict[str, object]], app: str, videos: pathlib.Path) -> Non
             staged.append({**one, "in": str(score), "out": str(target / pathlib.Path(str(one["out"])).name)})
         job = stage / "practice.json"
         job.write_text(json.dumps(staged), encoding="utf-8")
+        environment = {**launch.mscore_environment(), "TMPDIR": str(temporary)}
+        if mixes is not None:
+            config = stage / "vocal-mixes.json"
+            config.write_text(
+                json.dumps({str(ready["out"]): mixes[str(one["out"])] for one, ready in zip(made, staged, strict=True)}),
+                encoding="utf-8",
+            )
+            environment["MUSE_VOCAL_MIXES"] = str(config)
         destinations = [pathlib.Path(str(one["out"])).parent for one in staged]
         launch.heavy(
             [app, "--view-mode", "practice", "-j", str(job)],
             launch.Stall(PRACTICE_STALL_SECONDS, lambda: sum(written(destination) for destination in destinations)),
             check=True,
             cwd=stage,
-            env={**launch.mscore_environment(), "TMPDIR": str(temporary)},
+            env=environment,
         )
         for one, ready in zip(made, staged, strict=True):
             pathlib.Path(str(ready["out"])).replace(pathlib.Path(str(one["out"])))
@@ -184,7 +259,12 @@ def worker_count(total: int) -> int:
 
 
 def main() -> None:
-    """Export songs concurrently through the app's practice view mode and shared launch admission."""
+    """Export songs concurrently through the app's practice view mode and shared launch admission.
+
+    Raises:
+        SystemExit: vocal manifest and mix configuration are not both supplied.
+
+    """
     launch.ignore_terminal_stops()
     launch.require_private()
     launch.require_mscore()
@@ -192,8 +272,16 @@ def main() -> None:
     folders = [pathlib.Path(f) for f in args[0].split(":")]
     work, videos = pathlib.Path(args[1]), pathlib.Path(args[2])
     names = list(dict.fromkeys(args[3:]))
+    vocal = "MUSE_VOCAL_MANIFEST" in os.environ
+    if vocal != ("MUSE_VOCAL_MIXES" in os.environ):
+        msg = "vocal practice requires both MUSE_VOCAL_MANIFEST and MUSE_VOCAL_MIXES"
+        raise SystemExit(msg)
     videos.mkdir(parents=True, exist_ok=True)
-    made = [entries(song_of(find_source(folders, name)), work, videos) for name in names]
+    made = (
+        [vocal_entries(name, work, videos) for name in names]
+        if vocal
+        else [entries(song_of(find_source(folders, name)), work, videos) for name in names]
+    )
     app = launch.mscore_command()
     with ThreadPoolExecutor(max_workers=worker_count(len(made))) as workers:
         futures = [workers.submit(export, group, app, videos) for group in made]
