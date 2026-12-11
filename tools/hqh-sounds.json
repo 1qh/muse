@@ -1,0 +1,66 @@
+{
+  "chords": {
+    "resourceMeta": {
+      "attributes": {
+        "playbackSetupData": "last.last.last",
+        "presetBank": "22",
+        "presetName": "DynamicFullPad",
+        "presetProgram": "8",
+        "soundFontName": "PianoLayer"
+      },
+      "hasNativeEditorSupport": false,
+      "id": "PianoLayer\\22\\8",
+      "type": "fluid_soundfont",
+      "vendor": "Fluid"
+    },
+    "unitConfiguration": {}
+  },
+  "metronome": {
+    "resourceMeta": {
+      "attributes": {
+        "playbackSetupData": "last.last.last",
+        "presetBank": "21",
+        "presetName": "WoodblockRound",
+        "presetProgram": "52",
+        "soundFontName": "Percussion"
+      },
+      "hasNativeEditorSupport": false,
+      "id": "Percussion\\21\\52",
+      "type": "fluid_soundfont",
+      "vendor": "Fluid"
+    },
+    "unitConfiguration": {}
+  },
+  "position/1": {
+    "resourceMeta": {
+      "attributes": {
+        "playbackSetupData": "last.last.last",
+        "presetBank": "22",
+        "presetName": "OrchestraRound",
+        "presetProgram": "28",
+        "soundFontName": "PianoLayer"
+      },
+      "hasNativeEditorSupport": false,
+      "id": "PianoLayer\\22\\28",
+      "type": "fluid_soundfont",
+      "vendor": "Fluid"
+    },
+    "unitConfiguration": {}
+  },
+  "position/2": {
+    "resourceMeta": {
+      "attributes": {
+        "playbackSetupData": "last.last.last",
+        "presetBank": "22",
+        "presetName": "OrchestraRound",
+        "presetProgram": "28",
+        "soundFontName": "PianoLayer"
+      },
+      "hasNativeEditorSupport": false,
+      "id": "PianoLayer\\22\\28",
+      "type": "fluid_soundfont",
+      "vendor": "Fluid"
+    },
+    "unitConfiguration": {}
+  }
+}

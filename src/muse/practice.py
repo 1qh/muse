@@ -9,8 +9,10 @@ import json
 import os
 import pathlib
 import re
+import shutil
 import sys
 import tempfile
+from concurrent.futures import ThreadPoolExecutor
 from typing import TYPE_CHECKING
 
 from muse import launch, port, status, toolpath
@@ -23,6 +25,7 @@ if TYPE_CHECKING:
     from muse.song import Song
 
 PRACTICE_STALL_SECONDS = 300
+PRACTICE_WORKERS = 4
 SILENT_DB = -60.0
 AUDIO_SECONDS_PER_VIDEO = 600
 MEAN_VOLUME = re.compile(rb"mean_volume:\s*(-?\d+(?:\.\d+)?|-inf)\s+dB")
@@ -139,28 +142,64 @@ def entries(song: Song, work: pathlib.Path, videos: pathlib.Path) -> list[dict[s
     return [built]
 
 
+def export(made: list[dict[str, object]], app: str, videos: pathlib.Path) -> None:
+    """Export one song with private score, video and temporary paths through shared launch admission."""
+    with tempfile.TemporaryDirectory(prefix="practice-", dir=videos.resolve()) as folder:
+        stage = pathlib.Path(folder)
+        temporary = stage / "tmp"
+        temporary.mkdir()
+        staged = []
+        for index, one in enumerate(made):
+            source = pathlib.Path(str(one["in"]))
+            target = stage / str(index)
+            target.mkdir()
+            score = target / source.name
+            shutil.copyfile(source, score)
+            staged.append({**one, "in": str(score), "out": str(target / pathlib.Path(str(one["out"])).name)})
+        job = stage / "practice.json"
+        job.write_text(json.dumps(staged), encoding="utf-8")
+        destinations = [pathlib.Path(str(one["out"])).parent for one in staged]
+        launch.heavy(
+            [app, "--view-mode", "practice", "-j", str(job)],
+            launch.Stall(PRACTICE_STALL_SECONDS, lambda: sum(written(destination) for destination in destinations)),
+            check=True,
+            cwd=stage,
+            env={**launch.mscore_environment(), "TMPDIR": str(temporary)},
+        )
+        for one, ready in zip(made, staged, strict=True):
+            pathlib.Path(str(ready["out"])).replace(pathlib.Path(str(one["out"])))
+
+
+def worker_count(total: int) -> int:
+    """Choose practice workers within the build's launch budget.
+
+    Returns:
+        The explicit launch share, or the measured default, bounded by song count.
+
+    """
+    budget = launch.slots()
+    if bool(os.environ.get(launch.SLOTS_VARIABLE)):
+        return min(total, budget)
+    return min(total, budget, PRACTICE_WORKERS)
+
+
 def main() -> None:
-    """Write 1 job for every named song and run it once through the app's practice view mode."""
+    """Export songs concurrently through the app's practice view mode and shared launch admission."""
     launch.ignore_terminal_stops()
     launch.require_private()
     launch.require_mscore()
     args = launch.arguments(4, "python -m muse.practice <sources joined with :> <work> <videos> <song>...")
     folders = [pathlib.Path(f) for f in args[0].split(":")]
     work, videos = pathlib.Path(args[1]), pathlib.Path(args[2])
-    names = args[3:]
+    names = list(dict.fromkeys(args[3:]))
     videos.mkdir(parents=True, exist_ok=True)
-    made = [one for name in names for one in entries(song_of(find_source(folders, name)), work, videos)]
+    made = [entries(song_of(find_source(folders, name)), work, videos) for name in names]
     app = launch.mscore_command()
-    with tempfile.TemporaryDirectory(prefix="practice-") as folder:
-        job = pathlib.Path(folder) / "practice.json"
-        job.write_text(json.dumps(made), encoding="utf-8")
-        launch.heavy(
-            [app, "--view-mode", "practice", "-j", str(job)],
-            launch.Stall(PRACTICE_STALL_SECONDS, lambda: written(videos)),
-            check=True,
-            env=launch.mscore_environment(),
-        )
-    verify_audio([pathlib.Path(str(one["out"])) for one in made], app)
+    with ThreadPoolExecutor(max_workers=worker_count(len(made))) as workers:
+        futures = [workers.submit(export, group, app, videos) for group in made]
+        for future in futures:
+            future.result()
+    verify_audio([pathlib.Path(str(one["out"])) for group in made for one in group], app)
 
 
 if __name__ == "__main__":

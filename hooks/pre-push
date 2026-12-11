@@ -2,7 +2,11 @@
 # The lintmax-py gate, the whole suite, and the fast suite again in print mode refuse a push; the source checks join when MUSE_SOURCES and MUSE_PINS name the private inputs.
 set -e
 ROOT=$(git rev-parse --show-toplevel)
+unset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE GIT_PREFIX GIT_COMMON_DIR
 cd "${ROOT}"
+sh "${HOME}/book/large-file-guard.sh" "${ROOT}" --tracked || exit 1
+sh "${HOME}/book/hook-entry-test.sh" "${ROOT}" || exit 1
+SHELL_SWEEP_ROOTS="${ROOT}" sh "${HOME}/book/shell-sweep-test.sh" || exit 1
 # the gate reads the working tree, so an uncommitted or untracked change makes its verdict about a tree other than the
 # one pushed: refuse until the tree equals the commit
 changes=$(git status --porcelain)

@@ -2,6 +2,7 @@
 # Bring the Python environment to the newest Python on which every dependency installs at its newest release.
 set -eu
 root=$(cd "$(dirname "$0")" && pwd -P)
+sh "${root}/tools/setup-preflight.sh"
 listing=$(uv python list --all-versions --output-format json) || exit 1
 pythons=$(python3 "${root}/tools/pythons.py" << EOF
 ${listing}

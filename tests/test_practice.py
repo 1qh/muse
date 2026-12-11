@@ -1,5 +1,6 @@
 """Which scores each song's practice videos are made from."""
 
+import json
 import pathlib
 import re
 import subprocess
@@ -168,8 +169,10 @@ def test_main_checks_every_export_after_the_job(
     """The command checks every written video and names all silent ones with their exporting app."""
     events: list[str] = []
 
-    def heavy(*_args: object, **_kwargs: object) -> None:
+    def heavy(argv: list[str], *_args: object, **_kwargs: object) -> None:
         events.append("export")
+        for entry in json.loads(pathlib.Path(argv[-1]).read_text(encoding="utf-8")):
+            pathlib.Path(entry["out"]).write_bytes(b"video")
 
     def mean_audio(video: pathlib.Path, _runner: object) -> float:
         events.append(video.name)
@@ -183,13 +186,15 @@ def test_main_checks_every_export_after_the_job(
     monkeypatch.setattr(launch, "heavy", heavy)
     monkeypatch.setattr(practice, "find_source", lambda *_args: tmp_path / "Song.pdf")
     monkeypatch.setattr(practice, "song_of", lambda _path: song("down"))
+    score = tmp_path / "Song.mscz"
+    score.write_bytes(b"score")
     monkeypatch.setattr(
         practice,
         "entries",
         lambda *_args: [
-            {"out": "silent-one.mp4"},
-            {"out": "good.mp4"},
-            {"out": "silent-two.mp4"},
+            {"in": str(score), "out": str(tmp_path / "silent-one.mp4")},
+            {"in": str(score), "out": str(tmp_path / "good.mp4")},
+            {"in": str(score), "out": str(tmp_path / "silent-two.mp4")},
         ],
     )
     monkeypatch.setattr(practice, "mean_audio", mean_audio)
@@ -200,4 +205,4 @@ def test_main_checks_every_export_after_the_job(
     assert "silent-one.mp4: -91.0 dB" in message
     assert "silent-two.mp4: -91.0 dB" in message
     assert "MUSE_MSCORE=/Apps/ConfiguredMuseScore" in message
-    assert capsys.readouterr().out == "good.mp4\n"
+    assert capsys.readouterr().out == f"{tmp_path / 'good.mp4'}\n"
