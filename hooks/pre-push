@@ -16,15 +16,22 @@ changes=$(git status --porcelain)
 }
 # the MuseScore-driven tests fail, never skip, without MUSE_MSCORE, and only after the lint and minutes of the suite: refuse
 # at once instead, naming what to set
-[ -n "${MUSE_MSCORE:-}" ] && [ -x "${MUSE_MSCORE}" ] || {
-  echo "pre-push: MUSE_MSCORE must name the pipeline copy of MuseScoreLite's mscore executable; got '${MUSE_MSCORE:-}'" >&2
-  exit 1
-}
 # the source checks and the glyph coverage read the private inputs, so a push without them fails minutes in: refuse at once
-[ -n "${MUSE_SOURCES:-}" ] && [ -n "${MUSE_PINS:-}" ] || {
-  echo "pre-push: MUSE_SOURCES (the 6 source folders joined by ':') and MUSE_PINS (the private pins.json) must be set" >&2
-  exit 1
-}
+# every missing input is named in 1 refusal, so 1 retry suffices
+missing=0
+if [ -z "${MUSE_MSCORE:-}" ] || [ ! -x "${MUSE_MSCORE}" ]; then
+  echo "pre-push: MUSE_MSCORE must name the pipeline copy of MuseScoreLite's mscore executable; got '${MUSE_MSCORE:-}'" >&2
+  missing=1
+fi
+if [ -z "${MUSE_SOURCES:-}" ]; then
+  echo "pre-push: MUSE_SOURCES must name the 6 source folders joined by ':'" >&2
+  missing=1
+fi
+if [ -z "${MUSE_PINS:-}" ]; then
+  echo "pre-push: MUSE_PINS must name the private pins.json" >&2
+  missing=1
+fi
+[ "${missing}" -eq 0 ] || exit 1
 lintmax-py check "${ROOT}" </dev/null
 .venv/bin/python -m pytest -q -p no:cacheprovider </dev/null
 MUSE_PRINT_MODE=1 .venv/bin/python -m pytest -q -p no:cacheprovider -m "not musescore" --ignore=tests/test_sources.py </dev/null
