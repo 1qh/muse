@@ -64,7 +64,6 @@ GROW = 1.06
 GAP_REACH = 20.0
 GAP_STEP = 2.0
 GROW_STEPS = 40
-INK_ROUNDS = 6
 EXTENSION = pathlib.Path(__file__).parent / "extension"
 EXTENSION_URI = "extension://muse/seat"
 EXTENSION_FOLDER = "museseat"
@@ -138,6 +137,28 @@ def run_extension(source: pathlib.Path, target: pathlib.Path) -> None:
     if note or not target.exists() or target.stat().st_mtime_ns == written:
         msg = f"{source.name}: the seating extension failed: {note[-300:]}"
         raise port.DoesNotFitError(msg)
+    _save_leading(target)
+
+
+def _save_leading(score_path: pathlib.Path) -> None:
+    """Save leading space on harmony segments without a chord or rest."""
+    _, text = chordseat.score_text(score_path)
+    found = re.search(r'<metaTag name="museLeadingSpace">([^<]*)</metaTag>', text)
+    if found is None:
+        return
+    spaces = iter(json.loads(found.group(1)))
+
+    def change(name: str, text: str) -> str:
+        if not name.endswith(".mscx"):
+            return text
+
+        def harmony(match: re.Match[str]) -> str:
+            space = float(next(spaces))
+            return match.group(0) + (f"<Segment><leadingSpace>{space}</leadingSpace></Segment>" if space else "")
+
+        return re.sub(r"<Harmony>.*?</Harmony>", harmony, text, flags=re.DOTALL)
+
+    rewrite(score_path, change)
 
 
 POINTS_PER_MM = 72 / 25.4
@@ -362,37 +383,47 @@ def measure(sheet: Sheet) -> tuple[list[float], float]:
     BATCHER.render(natural, [natural.with_suffix(".mpos")], sheet.options)
     BATCHER.render(normal, [normal.with_suffix(".mpos")], sheet.options)
     laid_natural = boxes(natural.with_suffix(".mpos"))
-    shares = chord_shares(
+    shares, lacks = chord_shares(
         natural,
         len(laid_natural),
         noted,
+        sheet.options,
     )
-    sheet.shares = shares
-    widths = [box["sx"] * share for box, share in zip(laid_natural, shares, strict=True)]
+    space = chordseat.space_points(natural) * chordseat.MPOS_UNITS
+    widths = [box["sx"] * share + lack * space for box, share, lack in zip(laid_natural, shares, lacks, strict=True)]
+    sheet.shares = [width / box["sx"] for box, width in zip(laid_natural, widths, strict=True)]
     laid = boxes(normal.with_suffix(".mpos"))
     first = [box for box in laid if box["page"] == laid[0]["page"] and box["y"] == laid[0]["y"]]
     room = sum(box["sx"] for box in first)
     with MEASUREMENT_LOCK:
-        MEASUREMENTS[key] = Measurement(tuple(widths), tuple(shares), room)
+        MEASUREMENTS[key] = Measurement(tuple(widths), tuple(sheet.shares), room)
         while len(MEASUREMENTS) > MEASUREMENT_KEEP:
             MEASUREMENTS.popitem(last=False)
     return widths, room
 
 
-def chord_shares(natural: pathlib.Path, bars: int, noted: list[int]) -> list[float]:
-    """Per bar, the share its natural width must grow to hold its chords apart by the clear gap.
+def chord_shares(
+    natural: pathlib.Path,
+    bars: int,
+    noted: list[int],
+    options: port.TransposeOptions | None = None,
+) -> tuple[list[float], list[float]]:
+    """Measure cross-bar shares and local room in the printed key.
 
     The extension measures it.
 
     Returns:
-        Each bar's share.
+        Each bar's share and summed pair lacks in staff spaces.
 
     Raises:
         DoesNotFitError: when the extension reports crowding or measures the wrong bar count.
 
     """
     probe = natural.with_name(natural.stem + "-chords.mscz")
-    shutil.copyfile(natural, probe)
+    if options is None:
+        shutil.copyfile(natural, probe)
+    else:
+        BATCHER.render(natural, [probe], options)
     set_tags(
         probe,
         {
@@ -410,7 +441,11 @@ def chord_shares(natural: pathlib.Path, bars: int, noted: list[int]) -> list[flo
     if len(shares) != bars:
         msg = f"{natural.name}: the extension measured {len(shares)} bars of {bars}"
         raise port.DoesNotFitError(msg)
-    return shares
+    lacks = [sum(float(pair[1]) for pair in pairs) for pairs in json.loads(read_tag(probe, "museChordLack"))]
+    if len(lacks) != bars:
+        msg = f"{natural.name}: the extension measured lacks for {len(lacks)} bars of {bars}"
+        raise port.DoesNotFitError(msg)
+    return shares, lacks
 
 
 def blocks_of(score: Score, variant: str | None) -> list[list[int]]:
@@ -701,6 +736,7 @@ INK_LIMIT = 5.0
 RESPONSE_FLOOR = 0.2
 RESPONSE_CEILING = 5.0
 MOVED_ASK_FLOOR = 0.01
+LACK_RESPONSE = 0.001
 
 
 def next_bias(
@@ -740,6 +776,10 @@ class _InkState:
     inks: list[float] = field(default_factory=list)
     before: list[float] | None = None
     gaps_before: list[float | None] | None = None
+    lacks: list[float] = field(default_factory=list)
+    blocked: set[int] = field(default_factory=set)
+    observed: set[tuple[float, ...]] = field(default_factory=set)
+    positions: tuple[float, ...] = ()
 
 
 def _tracing() -> bool:
@@ -752,12 +792,72 @@ def _round_tags(state: _InkState, noted: list[int] | None) -> dict[str, str]:
         "museChordGap": f"{CLEAR_SPACES:.4f}",
         "museInkBias": ",".join(f"{b:.4f}" for b in state.bias),
         "museInkWidth": ",".join(f"{w:.4f}" for w in state.inks),
+        "musePairLack": ",".join(f"{lack:.4f}" for lack in state.lacks),
     }
     if noted is not None:
         tags["museNoted"] = ",".join(str(i) for i in noted) or "-1"
         tags["museEven"] = "0"
         tags["museWiden"] = "1" if mode.PRINT else "0"
     return tags
+
+
+def _pair_feedback(
+    rows: list[list[tuple[int, bool]]],
+    lines: list[chordseat.LineRecord],
+    space: float,
+) -> tuple[list[float], list[bool]]:
+    lacks: list[float] = []
+    local: list[bool] = []
+    for row, line in zip([row for row in rows if row], lines, strict=True):
+        for index, _ in enumerate(row):
+            local.append(index > 0 and row[index][0] == row[index - 1][0])
+            lack = 0.0
+            if index:
+                lack = max(0.0, line["rights"][index - 1] + line["size"] * chordseat.CHORD_GAP - line["lefts"][index])
+            lacks.append(lack / space + (0.1 if lack > 0 else 0.0))
+    return lacks, local
+
+
+def _ink_positions(rows: list[list[tuple[int, bool]]], lines: list[chordseat.LineRecord]) -> tuple[float, ...]:
+    """Record placement errors without unrelated line translations.
+
+    Returns:
+        Measured errors rounded below the placement tolerance.
+
+    """
+    return (
+        tuple(
+            round(gap, 3) if gap is not None and abs(gap - chordseat.GAP) > chordseat.TOLERANCE else 0.0
+            for gap in chordseat.gaps(rows, lines)
+        )
+        + tuple(
+            round(max(0.0, line["rights"][index - 1] + line["size"] * chordseat.CHORD_GAP - left), 3)
+            for line in lines
+            for index, left in enumerate(line["lefts"])
+            if index
+        )
+        + tuple(
+            round(right - line["bars"][index], 3) for line in lines for index, right in enumerate(line.get("bars", [])[1:])
+        )
+    )
+
+
+def _sign_positions(probe: pathlib.Path) -> tuple[float, ...]:
+    """Measure sign movement relative to the words it overlaps.
+
+    Returns:
+        Relative frame edges while words remain covered.
+
+    """
+    positions: list[float] = []
+    for page in pdftext.read(probe):
+        frames = chordseat.sign_frames(page)
+        for _, word in pdfcheck.ink_words(page) if frames else []:
+            for frame in frames:
+                common = frame & word
+                if common.width > pdfcheck.SIGN_WORD_OVERLAP and common.height > pdfcheck.SIGN_WORD_OVERLAP:
+                    positions.extend((round(frame.x1 - word.x0, 3), round(frame.y1 - word.y0, 3)))
+    return tuple(positions)
 
 
 def _ink_round(
@@ -767,6 +867,8 @@ def _ink_round(
     noted: list[int] | None,
     state: _InkState,
 ) -> Literal["refused", "settled", "again"]:
+    _, previous = chordseat.score_text(score_path)
+    leading = re.findall(r'<metaTag name="museLeadingTried">([^<]*)</metaTag>', previous)
     set_tags(score_path, _round_tags(state, noted))
     run_extension(score_path, score_path)
     state.probe = rendered()
@@ -776,9 +878,14 @@ def _ink_round(
     rows = chordseat.rows_of(text)
     lines = chordseat.matched(text, state.probe)
     if [len(line["chords"]) for line in lines] != [len(row) for row in rows if row]:
+        _, current = chordseat.score_text(score_path)
+        if re.findall(r'<metaTag name="museLeadingTried">([^<]*)</metaTag>', current) != leading:
+            return "again"
         return "refused"
+    state.positions = _ink_positions(rows, lines)
     gaps = chordseat.gaps(rows, lines)
-    spaces = [chordseat.space_points(score_path)] * len(gaps)
+    space = chordseat.space_points(score_path)
+    spaces = [space] * len(gaps)
     if _tracing():
         off = [
             (at + 1, round(gap, 2))
@@ -793,11 +900,24 @@ def _ink_round(
         gaps,
     )
     state.inks = [width / space for width, space in zip(chordseat.ink_widths(rows, lines), spaces, strict=True)]
+    lacks, local = _pair_feedback(rows, lines, space)
+    state.blocked.update(
+        index
+        for index, lack in enumerate(lacks)
+        if local[index] and state.lacks and state.lacks[index] > 0 and abs(lack - state.lacks[index]) <= LACK_RESPONSE
+    )
+    state.lacks = [lack if index not in state.blocked else 0.0 for index, lack in enumerate(lacks)]
     evened = noted is not None and chordseat.equalize(score_path, state.probe, {index + 1 for index in noted})
+    if evened:
+        state.lacks = [0.0] * len(state.lacks)
+        state.probe = rendered()
+        if not holds(state.probe):
+            return "refused"
     overlaps = pdfcheck.sign_word_overlaps(state.probe) + [
         width for _, width in chordseat.jump_crossings(score_path, state.probe)
     ]
     if overlaps:
+        state.positions += tuple(round(width, 3) for width in overlaps) + _sign_positions(state.probe)
         state.reach += max(overlaps) / spaces[0] + SIGN_REACH_MARGIN
     if (
         not evened
@@ -815,13 +935,18 @@ def _settle(
     noted: list[int] | None,
     state: _InkState,
 ) -> None:
-    for round_number in range(INK_ROUNDS):
+    observed: set[tuple[float, ...]] = set()
+    while True:
         state.probe = current_render(score_path, state.probe, rendered)
         _, text = chordseat.score_text(score_path)
         rows = chordseat.rows_of(text)
         lines = chordseat.matched(text, state.probe)
         if [len(line["chords"]) for line in lines] != [len(row) for row in rows if row]:
             break
+        positions = _ink_positions(rows, lines)
+        if positions in observed:
+            break
+        observed.add(positions)
         gaps = chordseat.gaps(rows, lines)
         off = [
             (at + 1, round(gap, 2))
@@ -833,10 +958,14 @@ def _settle(
         if _tracing():
             sys.stdout.write(f"{score_path.name}: settling, chords off target {off}, uneven {uneven}" + "\n")
             sys.stdout.flush()
-        if (not off and not uneven) or round_number == INK_ROUNDS - 1:
+        if not off and not uneven:
             break
         if uneven:
-            chordseat.equalize(score_path, state.probe, noted_bars)
+            if chordseat.equalize(score_path, state.probe, noted_bars):
+                state.probe = rendered()
+                continue
+            if not off:
+                break
         spaces = [chordseat.space_points(score_path)] * len(gaps)
         state.bias, state.before, state.gaps_before = (
             next_bias(state.bias, gaps, spaces, state.before, state.gaps_before),
@@ -850,6 +979,7 @@ def _settle(
                 "museInkBias": ",".join(f"{b:.4f}" for b in state.bias),
                 "museInkWidth": ",".join(f"{w:.4f}" for w in state.inks),
                 "museEven": "0",
+                "musePairLack": ",".join("0" for _ in gaps),
             },
         )
         run_extension(score_path, score_path)
@@ -871,14 +1001,39 @@ def seat_inked(
 
     """
     state = _InkState(probe=score_path, reach=SIGN_REACH)
-    for _ in range(INK_ROUNDS):
+    while True:
         outcome = _ink_round(score_path, rendered, holds, noted, state)
         if outcome == "refused":
             return state.probe
-        if outcome == "settled":
+        if outcome == "settled" or state.positions in state.observed:
             break
+        state.observed.add(state.positions)
     _settle(score_path, rendered, noted, state)
-    return current_render(score_path, state.probe, rendered)
+    probe = current_render(score_path, state.probe, rendered)
+    collisions = pdfcheck.chord_collisions(probe)
+    verdict = f"chords still crowd in {len(collisions)} pairs" if collisions else ""
+    requested = read_tag(score_path, "musePairLack")
+    clear_pairs = not collisions and bool(requested) and any(float(value) > 0 for value in requested.split(","))
+    if read_tag(score_path, "museSeatError") != verdict or clear_pairs:
+
+        def change(name: str, text: str) -> str:
+            if not name.endswith(".mscx"):
+                return text
+            text = re.sub(
+                r'(<metaTag name="museSeatError">)[^<]*',
+                lambda match: match.group(1) + verdict,
+                text,
+            )
+            if clear_pairs:
+                text = re.sub(
+                    r'(<metaTag name="musePairLack">)[^<]*',
+                    lambda match: match.group(1) + ",".join("0" for _ in requested.split(",")),
+                    text,
+                )
+            return text
+
+        rewrite(score_path, change)
+    return current_render(score_path, probe, rendered)
 
 
 def current_render(score_path: pathlib.Path, probe: pathlib.Path, rendered: Callable[[], pathlib.Path]) -> pathlib.Path:
@@ -1103,6 +1258,9 @@ def finish_at(
     if problems:
         msg = f"{sheet.name} at {size}: {problems[:3]}"
         raise port.DoesNotFitError(msg)
+    if _tracing():
+        sys.stdout.write(f"{sheet.name} {size}: finished {len(sheet.starts())} lines\n")
+        sys.stdout.flush()
     return sheet.score, score_path, size, sheet.distance, len(pdftext.read(probe))
 
 
@@ -1226,6 +1384,9 @@ def lay(src: pathlib.Path, work: pathlib.Path, variant: str) -> tuple[Score, pat
     )
     with concurrent.futures.ThreadPoolExecutor(max_workers=len(sizes)) as pool:
         found = list(pool.map(trial, sizes))
+    if _tracing():
+        sys.stdout.write(f"{src.stem} {variant}: candidates {json.dumps(found)}\n")
+        sys.stdout.flush()
     planned = {c["size"]: c["lines"] for c in found}
     best, refusals = best_finished(
         choose(found, variant),

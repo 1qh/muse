@@ -8,7 +8,9 @@ from __future__ import annotations
 import bisect
 import collections
 import copy
+import html
 import itertools
+import json
 import math
 import operator
 import re
@@ -51,6 +53,7 @@ TARGET_LABELS = ("segno", "codab")
 SIGN_TEXT_OVERLAP = 0.5
 SIGN_AT_BARLINE = 4.0
 EQUAL_TOLERANCE = mode.pick(1.5, 4.0)
+WIDTH_RESPONSE = 0.001
 CHORD_GAP = mode.pick(0.75, 0.5)
 MIN_STAFF_WIDTH = 60.0
 MIN_RULE_WIDTH = 10.0
@@ -449,6 +452,22 @@ class _PageMarks:
     top: float
 
 
+def sign_frames(page: pymupdf.Page | pdftext.Page) -> list[pymupdf.Rect]:
+    """Read the coloured frames around navigation signs.
+
+    Returns:
+        Printed sign frames.
+
+    """
+    return [
+        d["rect"]
+        for d in page.get_drawings()
+        if (color := d.get("color")) is not None
+        and color not in {(), (0.0, 0.0, 0.0)}
+        and SIGN_FRAME[0] < d["rect"].width < SIGN_FRAME[1]
+    ]
+
+
 def _page_marks(
     page: pymupdf.Page | pdftext.Page,
 ) -> tuple[
@@ -459,13 +478,7 @@ def _page_marks(
     words: list[tuple[float, float, float, float, str]] = []
     glyphs: list[tuple[float, float, float, int]] = []
     signs_here: list[tuple[float, float, float]] = []
-    frames = [
-        d["rect"]
-        for d in page.get_drawings()
-        if (color := d.get("color")) is not None
-        and color not in {(), (0.0, 0.0, 0.0)}
-        and SIGN_FRAME[0] < d["rect"].width < SIGN_FRAME[1]
-    ]
+    frames = sign_frames(page)
     for block in page.get_text("rawdict")["blocks"]:
         for line in block.get("lines", []):
             for span in line["spans"]:
@@ -918,8 +931,8 @@ def spaces_of(rows: list[list[tuple[int, bool]]], lines: list[LineRecord]) -> li
     return [line["space"] for row, line in zip([r for r in rows if r], lines, strict=True) for _ in row]
 
 
-def set_stretch(mscz: pathlib.Path, factors: dict[int, float]) -> None:
-    """Multiply the given bars' stretch."""
+def set_stretch(mscz: pathlib.Path, factors: dict[int, float], widths: dict[str, float] | None = None) -> None:
+    """Multiply bar stretches and retain measured widths when supplied."""
     name, text = score_text(mscz)
     first = text.index('<Staff id="1">', text.index("</Part>"))
     end = text.find('<Staff id="2">', first)
@@ -940,9 +953,17 @@ def set_stretch(mscz: pathlib.Path, factors: dict[int, float]) -> None:
         return whole[:tag_end] + fresh + whole[tag_end:]
 
     body = MEASURE.sub(stretch, text[first:end])
+    body = text[:first] + body + text[end:]
+    if widths is not None:
+        body = re.sub(r'\s*<metaTag name="museEvenWidths">[^<]*</metaTag>', "", body)
+        body = body.replace(
+            "<Score>",
+            f'<Score><metaTag name="museEvenWidths">{html.escape(json.dumps(widths), quote=False)}</metaTag>',
+            1,
+        )
     with zipfile.ZipFile(mscz) as z:
         items = {info.filename: z.read(info.filename) for info in z.infolist()}
-    items[name] = (text[:first] + body + text[end:]).encode("utf-8")
+    items[name] = body.encode("utf-8")
     with zipfile.ZipFile(mscz, "w", zipfile.ZIP_DEFLATED) as z:
         for key, data in items.items():
             z.writestr(key, data)
@@ -1042,20 +1063,36 @@ def equalize(mscz: pathlib.Path, pdf: pathlib.Path, noted: set[int]) -> bool:
     The widest may have been widened by an empty bar's own chords.
 
     Returns:
-        True when anything moved.
+        True when a stretch request is written.
+
+    Raises:
+        TypeError: when saved widths are not a mapping.
+        ValueError: when saved widths are invalid.
 
     """
     _name, text = score_text(mscz)
+    found = re.search(r'<metaTag name="museEvenWidths">([^<]*)</metaTag>', text)
+    decoded = json.loads(html.unescape(found.group(1))) if found is not None else {}
+    if not isinstance(decoded, dict):
+        msg = f"{mscz.name}: invalid saved bar widths"
+        raise TypeError(msg)
+    previous = {str(bar): float(width) for bar, width in decoded.items()}
+    if any(not math.isfinite(width) or width <= 0 for width in previous.values()):
+        msg = f"{mscz.name}: invalid saved bar width"
+        raise ValueError(msg)
+    empty = empty_lines(text, matched(text, pdf), noted)
     off = {
         bar: widest / width
-        for empty in empty_lines(text, matched(text, pdf), noted)
-        for widest in [max(w for _, w in empty)]
-        for bar, width in empty
+        for line in empty
+        for widest in [max(w for _, w in line)]
+        for bar, width in line
         if abs(width - widest) > EQUAL_TOLERANCE / 2
+        and (str(bar) not in previous or abs(width - previous[str(bar)]) > WIDTH_RESPONSE)
     }
     if not off:
         return False
-    set_stretch(mscz, off)
+    previous.update({str(bar): width for line in empty for bar, width in line if bar in off})
+    set_stretch(mscz, off, previous)
     return True
 
 

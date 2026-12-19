@@ -427,7 +427,14 @@ def test_the_seating_rounds_count_gaps_in_the_scores_own_staff_space(
     tags: list[dict[str, str]] = []
     monkeypatch.setattr(layout, "set_tags", lambda _path, values: tags.append(dict(values)))
     monkeypatch.setattr(layout, "run_extension", lambda *_, **__: None)
-    monkeypatch.setattr(chordseat, "score_text", lambda *_, **__: ("s.mscx", ""))
+    monkeypatch.setattr(
+        chordseat,
+        "score_text",
+        lambda *_, **__: (
+            "s.mscx",
+            '<Score><metaTag name="museSeatError"></metaTag><metaTag name="musePairLack">0</metaTag></Score>',
+        ),
+    )
     monkeypatch.setattr(chordseat, "rows_of", lambda *_, **__: [[(0, True)]])
     monkeypatch.setattr(
         chordseat,
@@ -444,6 +451,56 @@ def test_the_seating_rounds_count_gaps_in_the_scores_own_staff_space(
     layout.seat_inked(tmp_path / "s.mscz", lambda: tmp_path / "s.pdf", lambda *_, **__: True)
     second = next(values for values in tags[1:] if "museInkBias" in values)
     assert second["museInkBias"] == f"{3.0 / 4.5:.4f}"
+
+
+def test_seating_stops_when_fresh_positions_repeat(monkeypatch: pytest.MonkeyPatch, tmp_path: pathlib.Path) -> None:
+    rounds = 0
+    pdf = tmp_path / "s.pdf"
+
+    def unchanged(
+        _score: pathlib.Path,
+        _rendered: Callable[[], pathlib.Path],
+        _holds: Callable[[pathlib.Path], bool],
+        _noted: list[int] | None,
+        state: layout._InkState,
+    ) -> str:
+        nonlocal rounds
+        rounds += 1
+        if rounds > 2:
+            pytest.fail("seating repeated an unresponsive move")
+        state.probe = pdf
+        state.positions = (1.0,)
+        return "again"
+
+    monkeypatch.setattr(layout, "_ink_round", unchanged)
+    monkeypatch.setattr(layout, "_settle", lambda *_: None)
+    monkeypatch.setattr(layout, "current_render", lambda _score, probe, _rendered: probe)
+    monkeypatch.setattr(layout, "read_tag", lambda *_: "")
+    monkeypatch.setattr(layout.pdfcheck, "chord_collisions", lambda *_: [])
+    assert layout.seat_inked(tmp_path / "s.mscz", lambda: pdf, lambda _: True) == pdf
+    assert rounds == 2
+
+
+def test_line_translation_does_not_count_as_a_chord_response() -> None:
+    rows = [[(0, True), (1, True)]]
+    line: chordseat.LineRecord = {
+        "bars": [5.0, 15.0],
+        "chords": [1.0, 13.0],
+        "lefts": [1.0, 13.0],
+        "openings": [8.0],
+        "rights": [6.0, 18.0],
+        "size": 12.0,
+        "start": 1.0,
+    }
+    before = layout._ink_positions(rows, [line])
+    line["bars"] = [15.0, 25.0]
+    line["chords"] = [11.0, 23.0]
+    line["lefts"] = [11.0, 23.0]
+    line["openings"] = [18.0]
+    line["rights"] = [16.0, 28.0]
+    line["start"] = 11.0
+    assert layout._ink_positions(rows, [line]) == before
+    assert any(before)
 
 
 def test_a_line_of_1_bar_breaks_the_line_rules_on_any_sheet() -> None:
@@ -509,12 +566,20 @@ def test_the_layout_judges_even_empty_bars_in_strict_mode(monkeypatch: pytest.Mo
 def test_a_lines_empty_bars_are_evened_to_the_widest(monkeypatch: pytest.MonkeyPatch, tmp_path: pathlib.Path) -> None:
     """An empty bar widens for its own chords, and the rest of its line's empty bars follow it, so they stay equal."""
     set_to: dict[int, float] = {}
+    profiles: dict[str, float] = {}
+
+    def requested(_mscz: pathlib.Path, off: dict[int, float], widths: dict[str, float] | None = None) -> None:
+        assert widths is not None
+        set_to.update(off)
+        profiles.update(widths)
+
     monkeypatch.setattr(layout.chordseat, "score_text", lambda *_, **__: ("s", ""))
     monkeypatch.setattr(layout.chordseat, "matched", lambda *_, **__: [])
     monkeypatch.setattr(layout.chordseat, "empty_lines", lambda *_, **__: [[(2, 20.0), (3, 40.0), (4, 20.0)]])
-    monkeypatch.setattr(layout.chordseat, "set_stretch", lambda _mscz, off: set_to.update(off))
+    monkeypatch.setattr(layout.chordseat, "set_stretch", requested)
     assert layout.chordseat.equalize(tmp_path / "s.mscz", tmp_path / "s.pdf", set())
     assert set_to == {2: 2.0, 4: 2.0}
+    assert profiles == {"2": 20.0, "4": 20.0}
 
 
 def test_a_sheet_whose_pages_are_not_balanced_is_refused(monkeypatch: pytest.MonkeyPatch, tmp_path: pathlib.Path) -> None:
@@ -621,7 +686,8 @@ def test_replanning_goes_on_while_it_gains_and_stops_when_it_stalls() -> None:
 def test_an_extension_run_in_place_keeps_its_input(monkeypatch: pytest.MonkeyPatch, tmp_path: pathlib.Path) -> None:
     """Seating a score into itself hands MuseScore the score, never a deleted file."""
     score = tmp_path / "s.mscz"
-    score.write_text("score")
+    with zipfile.ZipFile(score, "w") as archive:
+        archive.writestr("score.mscx", "<Score/>")
     seen: list[bool] = []
 
     def served(job: pathlib.Path, *_: object, **__: object) -> str:

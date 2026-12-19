@@ -4,6 +4,9 @@ It measures chord room and fits, evens and seats chords.
 """
 
 import concurrent.futures
+import hashlib
+import json
+import os
 import pathlib
 import re
 import shutil
@@ -17,9 +20,30 @@ from muse import chordseat, gate, jumps, launch, layout, pdfcheck, pdftext, port
 from muse.audio import TimedChord
 from muse.model import Bar, Chord, Event, Head, Score, Text
 from muse.render import BATCHER
-from muse.song import Song
+from muse.song import Song, sources
 
 pytestmark = [pytest.mark.musescore]
+
+MULTISTAFF_SOURCE = "778009e02b2512a39bbcb153386f3f9aa4f7a4026450d421f2f858aca4ec8da9"
+SECTION_SOURCE = "dbfa367fa8957b5a1f758531572abe8f546233c5127182bab4a60eaac85966be"
+PIANO_SIGN_SOURCE = "0c7a0ea668e462fe641fda72b9bd6d8b78058c72a4490081412643eac3e66a31"
+
+
+def private_source(digest: str) -> pathlib.Path:
+    """Find an exact private fixture without storing its title.
+
+    Returns:
+        The private source path.
+
+    Raises:
+        AssertionError: when the fixture is missing.
+
+    """
+    for path in sources(pathlib.Path(os.environ["MUSE_SOURCES"])):
+        if path.is_file() and hashlib.sha256(path.read_bytes()).hexdigest() == digest:
+            return path
+    msg = "private source fixture not found"
+    raise AssertionError(msg)
 
 
 def chord(root: str, kind: str = "") -> Chord:
@@ -66,10 +90,10 @@ def test_measure_mode_gives_a_crowded_bar_a_share_and_a_roomy_bar_none(tmp_path:
     ]
     natural = imported(tmp_path, bars, {1})
     layout.rewrite(natural, layout.unjustified)
-    shares = layout.chord_shares(natural, 3, [0, 1, 2])
+    shares, lacks = layout.chord_shares(natural, 3, [0, 1, 2])
     assert shares[0] == pytest.approx(1.0)
     assert shares[2] == pytest.approx(1.0)
-    assert shares[1] > 1.2
+    assert lacks[1] > 0
 
 
 def test_seat_mode_widens_a_crowded_bar_from_its_neighbours_and_seats_beat_1_chords(tmp_path: pathlib.Path) -> None:
@@ -153,6 +177,8 @@ def test_triplet_chord_gaps_hold_after_reload(tmp_path: pathlib.Path, *, other_v
     ]
     score_path = imported(tmp_path, bars, {1})
     layout.rewrite(score_path, layout.unjustified)
+    _, lacks = layout.chord_shares(score_path, 3, [0, 1, 2])
+    assert lacks[1] > 0
     pdf = score_path.with_suffix(".pdf")
 
     def rendered() -> pathlib.Path:
@@ -160,8 +186,187 @@ def test_triplet_chord_gaps_hold_after_reload(tmp_path: pathlib.Path, *, other_v
         return pdf
 
     layout.seat_inked(score_path, rendered, lambda probe: sorted({1, *port.system_starts(probe)}) == [1], [0, 1, 2])
+    asked = layout.read_tag(score_path, "musePairLack").split(",")
+    assert len(asked) == sum(len(bar.chords) for bar in bars)
+    assert all(float(value) == pytest.approx(0, rel=0, abs=0) for value in asked)
     assert pdfcheck.chord_collisions(pdf) == []
     assert chordseat.problems(score_path, pdf) == []
+
+
+def test_cross_bar_chord_room_remains_a_share(tmp_path: pathlib.Path) -> None:
+    bars = [eighths(1, {7: chord("F", "maj7")}), eighths(2, {0: chord("G")})]
+    natural = imported(tmp_path, bars, {1})
+    layout.rewrite(natural, layout.unjustified)
+    shares, lacks = layout.chord_shares(natural, 2, [0, 1])
+    assert shares[0] > 1.0
+    assert lacks == [0, 0]
+
+
+def bar_with_response_history(tmp_path: pathlib.Path, width_delta: int) -> pathlib.Path:
+    """Build a crowded bar with a prior width observation.
+
+    Returns:
+        The score path.
+
+    """
+    score_path = imported(tmp_path, [eighths(1, {7: chord("F", "maj7")}), eighths(2, {0: chord("G")})], {1})
+    layout.rewrite(score_path, layout.unjustified)
+    shares, _ = layout.chord_shares(score_path, 2, [0, 1])
+    assert shares[0] > 1
+    positions = score_path.with_suffix(".mpos")
+    BATCHER.render(score_path, [positions], None)
+    width = layout.boxes(positions)[0]["sx"] / (chordseat.space_points(score_path) * chordseat.MPOS_UNITS)
+    lack = width * (shares[0] - 1)
+    layout.set_tags(
+        score_path,
+        {
+            "museChordGap": f"{layout.CLEAR_SPACES:.4f}",
+            "museEven": "0",
+            "musePairLack": f"0,{lack}",
+            "museStretchTried": json.dumps({"0": {"stretch": 0.5, "lack": lack, "width": width + width_delta}}),
+            "museWiden": "1",
+        },
+    )
+    return score_path
+
+
+def test_an_unresponsive_bar_keeps_its_stretch_after_reload(tmp_path: pathlib.Path) -> None:
+    score_path = bar_with_response_history(tmp_path, 0)
+    layout.run_extension(score_path, score_path)
+    _, text = chordseat.score_text(score_path)
+    assert all(float(value) == pytest.approx(1, rel=0, abs=0) for value in re.findall(r"<stretch>([^<]+)</stretch>", text))
+
+
+@pytest.mark.parametrize("width_delta", [-1, 1])
+def test_a_bar_that_changed_width_remains_responsive_after_reload(tmp_path: pathlib.Path, width_delta: int) -> None:
+    score_path = bar_with_response_history(tmp_path, width_delta)
+    layout.run_extension(score_path, score_path)
+    _, text = chordseat.score_text(score_path)
+    assert any(float(value) > 1 for value in re.findall(r"<stretch>([^<]+)</stretch>", text))
+
+
+@pytest.mark.parametrize("width_delta", [0, -1, 1])
+def test_empty_bar_response_uses_the_latest_width(tmp_path: pathlib.Path, width_delta: int) -> None:
+    score_path = imported(tmp_path, [resting(1, [chord("C")]), resting(2, [chord("G")])], {1})
+    chordseat.set_stretch(score_path, {1: 2.0})
+    pdf = score_path.with_suffix(".pdf")
+    BATCHER.render(score_path, [pdf, pdf.with_suffix(".mpos")], None)
+    _, text = chordseat.score_text(score_path)
+    history = {
+        str(bar): width + width_delta
+        for line in chordseat.empty_lines(text, chordseat.matched(text, pdf), set())
+        for bar, width in line
+    }
+    layout.set_tags(score_path, {"museEvenWidths": json.dumps(history)})
+    BATCHER.render(score_path, [pdf, pdf.with_suffix(".mpos")], None)
+    assert chordseat.uneven(score_path, pdf, set())
+    if width_delta:
+        assert chordseat.equalize(score_path, pdf, set())
+    else:
+        before = score_path.read_bytes()
+        assert not chordseat.equalize(score_path, pdf, set())
+        assert score_path.read_bytes() == before
+
+
+def triplet_sheet(tmp_path: pathlib.Path, variant: str) -> layout.Sheet:
+    """Build the first-beat triplet for one sheet variant.
+
+    Returns:
+        The sheet.
+
+    """
+    events = [
+        Event(float(at), [Head(float(at), 0.0, "C", 5)], Fraction(1, 2), tuplet=True, onset=Fraction(at, 3))
+        for at in range(3)
+    ]
+    events.extend(
+        Event(float(at + 3), [Head(float(at + 3), 0.0, "C", 5)], Fraction(1), onset=Fraction(at + 1)) for at in range(3)
+    )
+    harmonies: list[Chord] = [
+        TimedChord(float(at), root, alter, kind, onset=Fraction(at, 3))
+        for at, root, alter, kind in [(0, "A", -1, ""), (1, "B", -1, "m"), (2, "C", 0, "m")]
+    ]
+    bars = [
+        held(1, [chord("C")]),
+        Bar(2, 0, 0.0, 4.0, Fraction(4), voices=[events], chords=harmonies),
+        held(3, [chord("G")]),
+    ]
+    score = Score(bars, [], [], minor=True)
+    song = Song("Fixture", "Am", 0, "Em", 1, "down", 5, "Fixture")
+    return layout.Sheet(tmp_path / "Fixture-Am.mscz", tmp_path, variant, 1.6, source=(score, song))
+
+
+@pytest.mark.parametrize("variant", [port.ORIGINAL, port.TONE])
+def test_a_triplet_plans_natural_width_plus_its_pair_lacks_and_seats_clear(
+    tmp_path: pathlib.Path,
+    variant: str,
+) -> None:
+    sheet = triplet_sheet(tmp_path, variant)
+    widths, _ = layout.measure(sheet)
+    natural = sheet.path("natural")
+    probe = natural.with_name(natural.stem + "-chords.mscz")
+    pairs = json.loads(layout.read_tag(probe, "museChordLack"))[1]
+    shares = [float(value) for value in layout.read_tag(probe, "museChordShare").split(",")]
+    assert len(pairs) == len(sheet.score.bars[1].chords) - 1
+    assert shares[1] == pytest.approx(1.0)
+    lack = sum(float(pair[1]) for pair in pairs)
+    space = chordseat.space_points(natural) * chordseat.MPOS_UNITS
+    assert widths[1] == pytest.approx(layout.boxes(natural.with_suffix(".mpos"))[1]["sx"] + lack * space)
+    expected = tmp_path / "printed-key.mscz"
+    BATCHER.render(natural, [expected], sheet.options)
+    assert [bar.chords for bar in scorefile.read(probe)[0]] == [bar.chords for bar in scorefile.read(expected)[0]]
+    pdf = natural.with_suffix(".pdf")
+
+    def rendered() -> pathlib.Path:
+        BATCHER.render(natural, [pdf, pdf.with_suffix(".mpos")], sheet.options)
+        return pdf
+
+    layout.seat_inked(natural, rendered, lambda _probe: True, [0, 1, 2])
+    assert all(
+        float(value) == pytest.approx(1, rel=0, abs=0)
+        for value in re.findall(r"<stretch>([^<]+)</stretch>", chordseat.score_text(natural)[1])
+    )
+    assert pdfcheck.chord_collisions(pdf) == []
+    assert chordseat.problems(natural, pdf) == []
+
+
+def test_cross_bar_room_keeps_source_sections_readable(tmp_path: pathlib.Path) -> None:
+    source = private_source(SECTION_SOURCE)
+    result = layout.candidate(source, tmp_path, port.ORIGINAL, port.SIZE_FLOORS[0])
+    assert result["good"]
+    assert result["share"] <= port.RELAXED_SHORT_SHARE
+    assert not result["lone"]
+
+
+@pytest.mark.parametrize(("variant", "size", "lines"), [(port.ORIGINAL, 1.15, 8), (port.PIANO, 1.3, 9)])
+def test_responsive_seating_keeps_the_published_layout(
+    tmp_path: pathlib.Path,
+    variant: str,
+    size: float,
+    lines: int,
+) -> None:
+    source = private_source(MULTISTAFF_SOURCE)
+    score, score_path, *_ = layout.finish(source, tmp_path, variant, size)
+    assert len(port.rows(score)) == lines
+    assert pdfcheck.chord_collisions(score_path.with_name(score_path.stem + "-layout.pdf")) == []
+
+
+@pytest.mark.parametrize(
+    ("digest", "variant", "size", "line_limit"),
+    [(SECTION_SOURCE, port.TONE, 1.15, 10), (PIANO_SIGN_SOURCE, port.PIANO, 1.5, 12)],
+)
+def test_moving_signs_finish_the_published_size_without_adding_lines(
+    tmp_path: pathlib.Path,
+    digest: str,
+    variant: str,
+    size: float,
+    line_limit: int,
+) -> None:
+    source = private_source(digest)
+    score, score_path, *_ = layout.finish(source, tmp_path, variant, size)
+    line_count = len(port.rows(score))
+    assert line_count <= line_limit
+    assert pdfcheck.sign_chord_hits(score_path.with_name(score_path.stem + "-layout.pdf")) == []
 
 
 def test_chords_over_held_notes_get_room_without_splitting_the_line(tmp_path: pathlib.Path) -> None:
@@ -472,7 +677,7 @@ def test_a_sign_before_a_beat_1_chord_asks_its_bar_to_grow_by_the_sign_never_a_h
     bars[1].segno = True
     natural = imported(tmp_path, bars, {1})
     layout.rewrite(natural, layout.unjustified)
-    shares = layout.chord_shares(natural, 4, [0, 1, 2, 3])
+    shares, _ = layout.chord_shares(natural, 4, [0, 1, 2, 3])
     assert shares[1] < 4.0, shares
 
 

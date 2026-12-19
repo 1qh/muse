@@ -95,15 +95,21 @@ def measurement_probe(tmp_path: pathlib.Path, monkeypatch: pytest.MonkeyPatch) -
 
     extensions: list[pathlib.Path] = []
 
-    def shares(natural: pathlib.Path, _bars: int, _noted: list[int]) -> list[float]:
+    def shares(
+        natural: pathlib.Path,
+        _bars: int,
+        _noted: list[int],
+        _options: port.TransposeOptions | None = None,
+    ) -> tuple[list[float], list[float]]:
         extensions.append(natural)
-        return [CHORD_SHARE]
+        return [CHORD_SHARE], [0.0]
 
     batcher = MeasuringBatcher()
     monkeypatch.setattr(layout, "BATCHER", batcher)
     monkeypatch.setattr(layout, "MEASUREMENTS", OrderedDict())
     monkeypatch.setattr(layout.port, "edited", edited)
     monkeypatch.setattr(layout, "chord_shares", shares)
+    monkeypatch.setattr(layout.chordseat, "space_points", lambda _path: 1.0)
     sheet = MeasuringSheet(source, tmp_path, port.ORIGINAL, port.SIZE_FLOORS[PAGE_NUMBER])
     return MeasurementProbe(sheet, batcher, extensions)
 
@@ -130,6 +136,29 @@ def test_measurement_exports_only_positions(measurement_probe: MeasurementProbe)
         [sheet.path("natural").with_suffix(".mpos")],
         [sheet.path("normal").with_suffix(".mpos")],
     ]
+
+
+def test_pair_lacks_add_absolute_room_to_natural_width(
+    measurement_probe: MeasurementProbe,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    lack = 3.0
+
+    def shares(
+        _natural: pathlib.Path,
+        _bars: int,
+        _noted: list[int],
+        _options: port.TransposeOptions | None = None,
+    ) -> tuple[list[float], list[float]]:
+        return [1.0], [lack]
+
+    monkeypatch.setattr(layout, "chord_shares", shares)
+    widths, _ = layout.measure(measurement_probe.sheet)
+    assert widths == [BAR_WIDTH + lack * layout.chordseat.MPOS_UNITS]
+    assert measurement_probe.sheet.shares == [widths[0] / BAR_WIDTH]
+    measurement_probe.sheet.shares.clear()
+    assert layout.measure(measurement_probe.sheet)[0] == widths
+    assert measurement_probe.sheet.shares == [widths[0] / BAR_WIDTH]
 
 
 def test_measurement_identity_ignores_archive_timestamps(measurement_probe: MeasurementProbe) -> None:

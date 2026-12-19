@@ -149,6 +149,8 @@ function left(item) { return item.chord.pagePos.x + item.chord.bbox.x }
 
 var INK = []  // per chord, its printed ink width in spaces, measured by the caller from the PDF
 
+var PAIR_LACK = []
+
 function right(item) { return item.index < INK.length ? left(item) + INK[item.index] : item.chord.pagePos.x + item.chord.bbox.x + item.chord.bbox.width }
 
 var SEAT_MOVES = {}  // per chord, its left edge before its last move and the move: a chord that did not follow is left
@@ -235,16 +237,22 @@ function shortfalls(all) {
         for (var s = 0; s < row.length; s++) if (row[s] > left(a) && row[s] < next) next = row[s]
         if (next >= 1e9) continue
         var lack = right(a) + CLEAR + MARGIN - next
+        if (b && next === left(b) && lineKey(b.measure) === key && PAIR_LACK.length) lack = PAIR_LACK[b.index]
         if (lack > 0) {
             var held = false
             if (b && next === left(b)) {
                 var sameBar = tickOf(b.measure) === tickOf(a.measure)
-                var segment = sameBar ? (anchored(b.segment) ? b.segment : null) : endOf(a.measure)
+                if (!sameBar) {
+                    var end = tickOf(a.measure.nextMeasure)
+                    short.push({ measure: a.measure, lack: lack, segment: endOf(a.measure), crossBar: true, held: true, fraction: (end - a.segment.tick) / (end - tickOf(a.measure)) })
+                    continue
+                }
+                var segment = sameBar ? b.segment : null
                 if (segment) {
                     short.push({ measure: a.measure, lack: lack, segment: segment })
                     continue
                 }
-                held = sameBar
+                held = true
             }
             var at = -1
             for (var k = 0; k < short.length; k++) if (!short[k].segment && tickOf(short[k].measure) === tickOf(a.measure)) at = k
@@ -293,19 +301,23 @@ function widen(short) {
     // each bar's next stretch from its own measured response of shortfall to stretch: chords inside a bar sit at shares of it, so a wider bar closes their gap by only a part of what it grew
     var perLine = {}  // bars per line: a bar alone on its line already spans it, so a wider stretch moves nothing and only runs away
     var all = measures()
+    var leading = false
     for (var j = 0; j < all.length; j++) perLine[lineKey(all[j])] = (perLine[lineKey(all[j])] || 0) + 1
-    var led = {}  // per bar tick, its bar and the leading space its crowded pairs took this round
     curScore.startCmd()
     for (var i = 0; i < short.length; i++) {
         var m = short[i].measure
         if (short[i].segment) {
+            var before = TRIED[tickOf(m)]
+            if (short[i].crossBar && before && m.userStretch - before.stretch > 1e-6 && Math.abs(m.bbox.width - before.width) <= 1e-3) continue
             var prior = LED[short[i].segment.tick]
-            if (prior !== undefined && prior - short[i].lack <= 1e-3) continue
+            if (prior !== undefined && Math.abs(prior - short[i].lack) <= 1e-3) continue
             LED[short[i].segment.tick] = short[i].lack
+            if (short[i].crossBar) {
+                TRIED[tickOf(m)] = { stretch: m.userStretch, lack: short[i].lack, width: m.bbox.width }
+                m.userStretch = m.userStretch * (m.bbox.width + short[i].lack) / m.bbox.width
+            }
             short[i].segment.leadingSpace = short[i].segment.leadingSpace + short[i].lack
-            var held = led[tickOf(m)] || { measure: m, lack: 0 }
-            held.lack += short[i].lack
-            led[tickOf(m)] = held
+            leading = true
             continue
         }
         if (perLine[lineKey(m)] === 1) continue
@@ -313,20 +325,21 @@ function widen(short) {
         var s = m.userStretch
         var lack = short[i].lack
         var before = TRIED[tickOf(m)]
-        if (before && s - before.stretch > 1e-6 && before.lack - lack <= 1e-3) continue  // the last stretch closed nothing: more only runs away
-        var next = s * (w + lack) / w
+        if (before && s - before.stretch > 1e-6 && Math.abs(w - before.width) <= 1e-3) continue
+        var missing = short[i].fraction === undefined ? lack : lack / short[i].fraction
+        var next = s * (w + missing) / w
         if (before && s - before.stretch > 1e-6 && before.lack - lack > 1e-3) {
             next = s + lack * (s - before.stretch) / (before.lack - lack)  // stretch that closes the rest at the rate just measured
         }
-        TRIED[tickOf(m)] = { stretch: s, lack: lack }
+        TRIED[tickOf(m)] = { stretch: s, lack: lack, width: w }
         m.userStretch = Math.max(next, s * 1.01)
-    }
-    for (var t in led) {  // the bar keeps the room its leads opened: a justified line otherwise takes it back from the bar's other notes
-        var bar = led[t].measure
-        if (perLine[lineKey(bar)] === 1) continue
-        bar.userStretch = bar.userStretch * (bar.bbox.width + led[t].lack) / bar.bbox.width
+        leading = true
     }
     curScore.endCmd()
+    curScore.setMetaTag("museStretchTried", JSON.stringify(TRIED))
+    curScore.setMetaTag("museLeadingTried", JSON.stringify(LED))
+    curScore.setMetaTag("museLeadingSpace", JSON.stringify(chords().map(function (item) { return anchored(item.segment) ? 0 : item.segment.leadingSpace })))
+    return leading
 }
 
 function isNoted(measure) {
@@ -359,7 +372,7 @@ function even() {
         for (var n = 0; n < lines[k].length; n++) {
             var m = lines[k][n]
             var was = EVENED[tickOf(m)]
-            if (was !== undefined && inner(m) - was <= 0.01) continue  // the last stretch widened nothing: more only runs away
+            if (was !== undefined && Math.abs(inner(m) - was) <= 0.01) continue
             if (widest - inner(m) > 0.1) { EVENED[tickOf(m)] = inner(m); m.userStretch = m.userStretch * widest / inner(m); moved += 1 }
         }
     }
@@ -382,6 +395,9 @@ function clearOpeningSigns() {
     // a segno or coda opening a line prints right of the line's bar number; the chord after it starts past it, since start() reads where it prints
     var starts = {}
     var all = chords()
+    var pairLack = curScore.metaTag("musePairLack")
+    PAIR_LACK = pairLack ? pairLack.split(",").map(Number) : []
+    if (PAIR_LACK.length) LED = {}
     for (var c = 0; c < all.length; c++) {
         if (all[c].segment.tick === tickOf(all[c].measure)) starts[tickOf(all[c].measure)] = start(all[c].measure)
     }
@@ -444,40 +460,36 @@ function measureMode(all) {
     var bars = measures()
     var need = {}
     var extra = {}  // per bar tick, the leading space its crowded pairs open
-    var widthAt = {}
-    for (var w = 0; w < bars.length; w++) widthAt[tickOf(bars[w])] = bars[w].bbox.width
     for (var i = 0; i < all.length; i++) {
         var a = all[i]
         var bar = a.measure
         var edge = bar.pagePos.x
         var width = bar.bbox.width
         var sameBar = i + 1 < all.length && tickOf(all[i + 1].measure) === tickOf(bar)
-        var at, next
-        if (isNoted(bar)) {  // notes set where a chord prints; the caller says which bars hold notes
-            at = (left(a) - edge) / width
-            next = sameBar ? (left(all[i + 1]) - edge) / width : 1
-        } else {  // a bar of rests spaces its chords by beat
-            var length = (bar.nextMeasure ? tickOf(bar.nextMeasure) : curScore.lastSegment.tick) - tickOf(bar)
-            at = (a.segment.tick - tickOf(bar)) / length
-            next = sameBar ? (all[i + 1].segment.tick - tickOf(bar)) / length : 1
-        }
         var room = right(a) - left(a) + CLEAR + MARGIN
-        if ((sameBar && anchored(all[i + 1].segment)) || (!sameBar && endOf(bar))) {
-            var boundary = sameBar ? left(all[i + 1]) : edge + width
+        if (sameBar) {
+            var boundary = left(all[i + 1])
             var lack = room - (boundary - left(a))
-            if (lack > 0) extra[tickOf(bar)] = (extra[tickOf(bar)] || 0) + lack
+            if (lack > 0) {
+                if (!extra[tickOf(bar)]) extra[tickOf(bar)] = []
+                extra[tickOf(bar)].push([all[i + 1].segment.tick, lack])
+            }
             continue
         }
-        var wanted = next > at ? room / (next - at) : width
-        if (a.segment.tick === tickOf(bar) && next > 0) wanted = (left(a) - edge + room) / next  // a beat-1 chord sits a fixed distance in, past any sign: absolute room before the next chord's share
+        var boundary = i + 1 < all.length && lineKey(all[i + 1].measure) === lineKey(bar) ? left(all[i + 1]) : edge + width
+        var wanted = width + Math.max(0, left(a) + room - boundary)
         need[tickOf(bar)] = Math.max(need[tickOf(bar)] || width, wanted)
     }
-    for (var t in extra) need[t] = Math.max(need[t] || 0, widthAt[t]) + Number(extra[t])
+    curScore.setMetaTag("museChordLack", JSON.stringify(bars.map(function (m) { return extra[tickOf(m)] || [] })))
     curScore.setMetaTag("museSeatError", "")
     curScore.setMetaTag("museChordShare", bars.map(function (m) { return Math.max(1, (need[tickOf(m)] || m.bbox.width) / m.bbox.width).toFixed(4) }).join(","))
 }
 
 function main() {
+    var stretches = curScore.metaTag("museStretchTried")
+    TRIED = stretches ? JSON.parse(stretches.replace(/&quot;/g, '"')) : {}
+    var tried = curScore.metaTag("museLeadingTried")
+    LED = tried ? JSON.parse(tried.replace(/&quot;/g, '"')) : {}
     var given = curScore.metaTag("museInkBias")  // per chord, the spaces its ink starts past its text box, measured by the caller
     BIAS = given ? given.split(",").map(Number) : []
     var reach = Number(curScore.metaTag("museSignReach"))
@@ -501,7 +513,7 @@ function main() {
         var widening = curScore.metaTag("museEven") !== "0" || curScore.metaTag("museWiden") === "1"  // a bar with notes widens for its chords only where the caller allows it
         var wide = widening ? short : short.filter(function (item) { return item.segment || item.held || !isNoted(item.measure) })
         if (!wide.length && !moved) break
-        if (wide.length) widen(wide)
+        if (wide.length && widen(wide)) break
     }
     seatStarts(all)
     var remaining = shortfalls(all)
